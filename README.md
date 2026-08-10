@@ -50,10 +50,10 @@ Assistant erforderlich.
 
 ## Manuelle Installation
 
-1. Den Ordner `custom_components/bayrol_poolmanager` aus dem gewünschten
-   GitHub-Release herunterladen.
-2. Den Ordner nach
-   `/config/custom_components/bayrol_poolmanager` in Home Assistant kopieren.
+1. Im gewünschten GitHub-Release das Archiv
+   `bayrol_poolmanager-VERSION.tar.gz` herunterladen.
+2. Das Archiv im Verzeichnis `/config/custom_components` entpacken. Dadurch
+   entsteht der Ordner `/config/custom_components/bayrol_poolmanager`.
 3. Home Assistant neu starten.
 4. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen** nach
    **BAYROL PoolManager** suchen.
