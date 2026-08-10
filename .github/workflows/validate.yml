@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Quellcode auschecken
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Komponententests
         run: python3 -m unittest discover -s tests -v
       - name: Python-Dateien kompilieren
@@ -42,6 +42,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Quellcode auschecken
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Hassfest ausführen
         uses: home-assistant/actions/hassfest@master
