@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Sicherheitsproblem vertraulich melden
+    url: https://github.com/hornpa/ha-bayrol-poolmanager/security/advisories/new
+    about: Bitte Sicherheitsprobleme nicht als öffentliches Issue melden.

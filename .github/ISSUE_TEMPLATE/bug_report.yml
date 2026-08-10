@@ -1,0 +1,57 @@
+name: Fehler melden
+description: Einen reproduzierbaren Fehler der Integration melden
+title: "[Fehler]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Danke für die Meldung. Bitte keine Passwörter, Zugangscodes oder personenbezogenen Daten eintragen.
+  - type: input
+    id: integration_version
+    attributes:
+      label: Version der Integration
+      placeholder: "0.6.3"
+    validations:
+      required: true
+  - type: input
+    id: home_assistant_version
+    attributes:
+      label: Version von Home Assistant
+      placeholder: "2026.7.3"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: PoolManager-Modell und Softwarestand
+      placeholder: "PoolManager PM5, Software ..."
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Fehlerbeschreibung
+      description: Was ist passiert und welches Verhalten wurde erwartet?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Schritte zur Reproduktion
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevante Protokolle
+      description: Bitte vorher vertrauliche Angaben entfernen.
+      render: text
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Datenschutz und Sicherheit
+      options:
+        - label: Ich habe Passwörter, Zugangscodes und personenbezogene Daten entfernt.
+          required: true
+        - label: Es handelt sich nicht um eine vertraulich zu meldende Sicherheitslücke.
+          required: true

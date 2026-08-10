@@ -1,55 +1,52 @@
-# BAYROL PoolManager for Home Assistant
+# BAYROL PoolManager für Home Assistant
 
-Native, local Home Assistant custom integration for the BAYROL PoolManager PM5.
-It communicates directly with the controller over Modbus TCP and its local
-HTTP/WUI interfaces; BAYROL cloud access is not required.
+Lokale Home-Assistant-Integration für den BAYROL PoolManager PM5. Die
+Kommunikation erfolgt direkt über Modbus TCP und die lokale Weboberfläche des
+PoolManagers. Ein Zugang zur BAYROL-Cloud ist nicht erforderlich.
 
 > [!WARNING]
-> This is an independent community project and is not affiliated with or
-> supported by BAYROL. Version 0.6.3 is an early release. Read-only operation
-> is the safe default. Pump and backwash controls must be enabled explicitly
-> and can operate real equipment.
+> Dies ist ein unabhängiges Gemeinschaftsprojekt und steht in keiner Verbindung
+> zu BAYROL. Es wird nicht von BAYROL unterstützt. Die Steuerfunktionen können
+> reale Pooltechnik schalten und sind deshalb standardmäßig deaktiviert.
 
-## Features
+## Funktionen
 
-- pH, free chlorine, Redox (optional), water temperature and setpoints
-- filter-pump, flow, operating-mode and backwash status
-- alarm state, chemical canister levels and buffer-battery voltage
-- filter schedule and Home Assistant recorder/history support
-- optional guarded filter-pump mode selection
-- optional button to start the backwash program already configured on the PM5
-- diagnostics with credentials redacted
+- pH-Wert, freies Chlor, optional Redox und Wassertemperatur
+- Sollwerte für pH, freies Chlor und optional Redox
+- Filterpumpen-, Durchfluss-, Betriebs- und Rückspülstatus
+- Alarmstatus, Chemikalienvorräte und Spannung der Pufferbatterie
+- Filterpumpen-Zeitprogramm
+- Verlauf über die Standard-Historie von Home Assistant
+- optional abgesicherte Auswahl des Filterpumpenmodus
+- optionaler Start des bereits im PoolManager konfigurierten
+  Rückspülprogramms
+- Diagnoseinformationen ohne gespeicherte Zugangsdaten
 
-The integration never writes chemical setpoints, dosing, calibration,
-backwash duration or backwash configuration. A backwash start sends exactly
-one command without retry; execution and completion remain under control of
-the PoolManager.
+Die Integration verändert keine Chemie-Sollwerte, Dosierparameter,
+Kalibrierwerte, Rückspüldauer oder Rückspülkonfiguration.
 
-## Requirements
+## Voraussetzungen
 
-- Home Assistant 2025.1.0 or newer
-- a compatible BAYROL PoolManager PM5 reachable from Home Assistant
-- TCP port 502 for Modbus and TCP port 80 for the local web interface
-- local WUI credentials
+- Home Assistant 2026.7.3 oder neuer
+- kompatibler BAYROL PoolManager PM5 im lokalen Netzwerk
+- TCP-Port 502 für Modbus TCP
+- TCP-Port 80 für die lokale Weboberfläche
+- lokale Zugangsdaten der PoolManager-Weboberfläche
 
 ## Installation über HACS
-
-Die Integration kann bereits vor einer Aufnahme in den Standardkatalog als
-benutzerdefiniertes HACS-Repository installiert werden:
 
 1. In Home Assistant **HACS → Integrationen** öffnen.
 2. Das Menü oben rechts öffnen und **Benutzerdefinierte Repositories** wählen.
 3. Als Repository
    `https://github.com/hornpa/ha-bayrol-poolmanager` eintragen.
 4. Als Kategorie **Integration** auswählen und das Repository hinzufügen.
-5. **BAYROL PoolManager** öffnen, die gewünschte Version herunterladen und
-   Home Assistant anschließend neu starten.
-6. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen** nach
+5. **BAYROL PoolManager** öffnen und herunterladen.
+6. Home Assistant neu starten.
+7. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen** nach
    **BAYROL PoolManager** suchen.
 
-Nach einem Update über HACS ist ebenfalls ein Neustart von Home Assistant
-erforderlich. Schreibfunktionen bleiben auch nach der Installation
-standardmäßig deaktiviert.
+Nach einer Aktualisierung über HACS ist ebenfalls ein Neustart von Home
+Assistant erforderlich.
 
 ## Manuelle Installation
 
@@ -61,7 +58,7 @@ standardmäßig deaktiviert.
 4. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen** nach
    **BAYROL PoolManager** suchen.
 
-Die Verzeichnisstruktur muss danach beispielsweise so aussehen:
+Die Verzeichnisstruktur muss anschließend so aussehen:
 
 ```text
 /config/custom_components/bayrol_poolmanager/
@@ -71,68 +68,81 @@ Die Verzeichnisstruktur muss danach beispielsweise so aussehen:
 └── ...
 ```
 
-## Veröffentlichung und HACS-Katalog
+## Einrichtung
 
-GitHub-Releases verwenden Tags im Format `v0.6.3`; die Versionsnummer in
-`custom_components/bayrol_poolmanager/manifest.json` muss dazu passen.
+Für die Einrichtung werden folgende Angaben benötigt:
 
-Für die spätere Aufnahme in den standardmäßig durchsuchbaren HACS-Katalog
-sind insbesondere erforderlich:
+- Hostname oder IP-Adresse des PoolManagers
+- Modbus-Port, standardmäßig `502`
+- Modbus-Geräteadresse, standardmäßig `1`
+- Benutzername und Passwort der lokalen Weboberfläche
 
-- öffentliches GitHub-Repository mit Beschreibung, aktivierten Issues und
-  passenden Topics,
-- erfolgreich laufende HACS- und Hassfest-GitHub-Actions ohne ignorierte
-  Fehler,
-- mindestens ein vollständiger GitHub-Release (ein Tag allein genügt nicht),
-- Eintrag und Bildmaterial im Repository `home-assistant/brands`,
-- anschließend ein Pull Request des Repository-Eigentümers an `hacs/default`.
+Die Integration prüft beim Einrichten sowohl die Modbus-Verbindung als auch
+den Zugriff auf die lokale Weboberfläche. Das normale Abfrageintervall beträgt
+75 Sekunden und kann in den Integrationsoptionen angepasst werden.
 
-Bis dieser Pull Request geprüft und aufgenommen wurde, funktioniert die oben
-beschriebene Installation als benutzerdefiniertes HACS-Repository vollständig.
+Die Redox-Sensoren können deaktiviert werden, wenn keine Redox-Sonde
+angeschlossen ist.
 
-Eine Aufnahme direkt in Home Assistant Core ist davon getrennt. Sie erfordert
-eine Anpassung an die Core-Architektur, vollständige Home-Assistant-Tests und
-Dokumentation sowie mindestens die Bronze-Stufe der Integration Quality Scale.
-Für die erste öffentliche Erprobung ist daher HACS der vorgesehene Weg.
+## Pumpensteuerung
 
-## Configuration
+Die Filterpumpensteuerung ist standardmäßig deaktiviert. Nach ihrer bewussten
+Aktivierung stellt Home Assistant eine Auswahl für die vom PoolManager
+unterstützten Pumpenmodi bereit. Jeder Schreibvorgang wird genau einmal
+gesendet und anschließend durch erneutes Lesen des Gerätezustands geprüft.
 
-Enter the local hostname or IP address, Modbus port, unit ID and local WUI
-credentials. The default unit ID is `1` and the default polling interval is
-75 seconds.
+Vor der ersten Verwendung müssen die örtliche Hydraulik, die
+PoolManager-Konfiguration und sämtliche Sicherheitseinrichtungen geprüft
+werden. Der erste Schaltvorgang sollte direkt an der Anlage beaufsichtigt
+werden.
 
-Pump control and the one-shot backwash start are separate options and are
-disabled by default. Enable them only after verifying normal read-only
-operation and the controller's local safety configuration. Keep physical
-supervision during initial write tests.
+## Rückspülung
 
-The backwash button is available only when the integration observes automatic
-backwash mode, normal pump operation, flow, no critical alarm and no active
-backwash cycle. Home Assistant confirms that the controller accepted the
-start; it does not replace the controller's own interlocks.
+Der Start einer Rückspülung muss unabhängig von der Pumpensteuerung in den
+Integrationsoptionen aktiviert werden. Die Schaltfläche startet ausschließlich
+das bereits vollständig im PoolManager konfigurierte Rückspülprogramm.
 
-## Historical data
+Sie ist nur verfügbar, wenn die Integration folgende Zustände erkennt:
 
-Home Assistant records the exposed sensor and binary-sensor states through its
-standard Recorder integration. This provides history for pH, chlorine,
-temperature, pump operation, flow, alarms and backwash activity. Retention and
-long-term statistics depend on the Home Assistant Recorder configuration.
+- Rückspülmodus steht auf Automatik,
+- Filterpumpe läuft im normalen Betrieb,
+- Durchfluss ist vorhanden,
+- kein kritischer Alarm ist aktiv,
+- es läuft noch keine Rückspülung.
 
-## Support and development
+Der Startbefehl wird genau einmal und ohne Wiederholung gesendet. Ausführung,
+Dauer und Ende der Rückspülung werden weiterhin ausschließlich vom
+PoolManager gesteuert. Home Assistant ersetzt keine geräteseitige
+Sicherheitsfunktion.
 
-Please report problems through
-[GitHub Issues](https://github.com/hornpa/ha-bayrol-poolmanager/issues).
-When attaching diagnostics, review them before publishing even though the
-integration redacts configured credentials.
+## Historische Daten
 
-Local checks:
+Home Assistant zeichnet die bereitgestellten Sensoren und Binärsensoren über
+die Standardkomponente Recorder auf. Damit stehen unter anderem Verläufe für
+pH, freies Chlor, Temperatur, Pumpenbetrieb, Durchfluss, Alarme und
+Rückspülungen zur Verfügung.
 
-```bash
-python3 -m unittest discover -s tests -v
-python3 -m compileall -q custom_components tests
-./build_release.sh
-```
+Aufbewahrungsdauer und Langzeitstatistiken richten sich nach der jeweiligen
+Recorder-Konfiguration von Home Assistant.
 
-## License
+## Fehler melden
 
-MIT License. See [LICENSE](LICENSE).
+Fehler und nachvollziehbare Verbesserungsvorschläge können über
+[GitHub Issues](https://github.com/hornpa/ha-bayrol-poolmanager/issues)
+gemeldet werden. Hilfreich sind dabei:
+
+- Version der Integration und von Home Assistant,
+- verwendetes PoolManager-Modell und dessen Softwarestand,
+- genaue Fehlerbeschreibung und Zeitpunkt,
+- relevante Home-Assistant-Protokolle,
+- Diagnoseinformationen der Integration.
+
+Diagnosen und Protokolle sollten vor dem Veröffentlichen trotzdem auf
+personenbezogene oder vertrauliche Angaben geprüft werden.
+
+Sicherheitsprobleme bitte entsprechend der
+[Sicherheitsrichtlinie](SECURITY.md) vertraulich melden.
+
+## Lizenz
+
+Veröffentlicht unter der MIT-Lizenz. Siehe [LICENSE](LICENSE).

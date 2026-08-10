@@ -1,4 +1,4 @@
-name: Validate
+name: Qualitätsprüfung
 
 on:
   push:
@@ -7,31 +7,41 @@ on:
     - cron: "0 0 * * *"
   workflow_dispatch:
 
-permissions: {}
+permissions:
+  contents: read
+
+concurrency:
+  group: pruefung-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   unit-tests:
+    name: Komponenten- und Buildtests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Unit tests
+      - name: Quellcode auschecken
+        uses: actions/checkout@v4
+      - name: Komponententests
         run: python3 -m unittest discover -s tests -v
-      - name: Compile Python
+      - name: Python-Dateien kompilieren
         run: python3 -m compileall -q custom_components tests
-      - name: Build release archive
+      - name: Installationsarchiv erstellen
         run: ./build_release.sh
 
   validate-hacs:
+    name: HACS-Prüfung
     runs-on: ubuntu-latest
     steps:
-      - name: HACS validation
+      - name: HACS-Konformität prüfen
         uses: hacs/action@main
         with:
           category: integration
 
   validate-hassfest:
+    name: Home-Assistant-Prüfung
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Hassfest validation
+      - name: Quellcode auschecken
+        uses: actions/checkout@v4
+      - name: Hassfest ausführen
         uses: home-assistant/actions/hassfest@master
