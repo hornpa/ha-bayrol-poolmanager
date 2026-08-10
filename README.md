@@ -32,21 +32,68 @@ the PoolManager.
 - TCP port 502 for Modbus and TCP port 80 for the local web interface
 - local WUI credentials
 
-## Installation with HACS
+## Installation über HACS
 
-Until the repository is included in the default HACS catalogue:
+Die Integration kann bereits vor einer Aufnahme in den Standardkatalog als
+benutzerdefiniertes HACS-Repository installiert werden:
 
-1. In HACS, open **Integrations**.
-2. Open the menu and choose **Custom repositories**.
-3. Add `https://github.com/hornpa/ha-bayrol-poolmanager` as category
-   **Integration**.
-4. Install **BAYROL PoolManager** and restart Home Assistant.
-5. Open **Settings → Devices & services → Add integration** and search for
-   **BAYROL PoolManager**.
+1. In Home Assistant **HACS → Integrationen** öffnen.
+2. Das Menü oben rechts öffnen und **Benutzerdefinierte Repositories** wählen.
+3. Als Repository
+   `https://github.com/hornpa/ha-bayrol-poolmanager` eintragen.
+4. Als Kategorie **Integration** auswählen und das Repository hinzufügen.
+5. **BAYROL PoolManager** öffnen, die gewünschte Version herunterladen und
+   Home Assistant anschließend neu starten.
+6. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen** nach
+   **BAYROL PoolManager** suchen.
 
-For manual installation, copy
-`custom_components/bayrol_poolmanager` into Home Assistant's
-`custom_components` directory and restart Home Assistant.
+Nach einem Update über HACS ist ebenfalls ein Neustart von Home Assistant
+erforderlich. Schreibfunktionen bleiben auch nach der Installation
+standardmäßig deaktiviert.
+
+## Manuelle Installation
+
+1. Den Ordner `custom_components/bayrol_poolmanager` aus dem gewünschten
+   GitHub-Release herunterladen.
+2. Den Ordner nach
+   `/config/custom_components/bayrol_poolmanager` in Home Assistant kopieren.
+3. Home Assistant neu starten.
+4. Unter **Einstellungen → Geräte & Dienste → Integration hinzufügen** nach
+   **BAYROL PoolManager** suchen.
+
+Die Verzeichnisstruktur muss danach beispielsweise so aussehen:
+
+```text
+/config/custom_components/bayrol_poolmanager/
+├── __init__.py
+├── manifest.json
+├── config_flow.py
+└── ...
+```
+
+## Veröffentlichung und HACS-Katalog
+
+GitHub-Releases verwenden Tags im Format `v0.6.3`; die Versionsnummer in
+`custom_components/bayrol_poolmanager/manifest.json` muss dazu passen.
+
+Für die spätere Aufnahme in den standardmäßig durchsuchbaren HACS-Katalog
+sind insbesondere erforderlich:
+
+- öffentliches GitHub-Repository mit Beschreibung, aktivierten Issues und
+  passenden Topics,
+- erfolgreich laufende HACS- und Hassfest-GitHub-Actions ohne ignorierte
+  Fehler,
+- mindestens ein vollständiger GitHub-Release (ein Tag allein genügt nicht),
+- Eintrag und Bildmaterial im Repository `home-assistant/brands`,
+- anschließend ein Pull Request des Repository-Eigentümers an `hacs/default`.
+
+Bis dieser Pull Request geprüft und aufgenommen wurde, funktioniert die oben
+beschriebene Installation als benutzerdefiniertes HACS-Repository vollständig.
+
+Eine Aufnahme direkt in Home Assistant Core ist davon getrennt. Sie erfordert
+eine Anpassung an die Core-Architektur, vollständige Home-Assistant-Tests und
+Dokumentation sowie mindestens die Bronze-Stufe der Integration Quality Scale.
+Für die erste öffentliche Erprobung ist daher HACS der vorgesehene Weg.
 
 ## Configuration
 
