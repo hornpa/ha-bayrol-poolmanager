@@ -1,0 +1,149 @@
+{
+  "title": "BAYROL PoolManager",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to a local PoolManager",
+        "description": "This version only reads local Modbus, XML, and allowlisted WUI data. It cannot control the PoolManager.",
+        "data": {
+          "host": "Host",
+          "port": "Modbus port",
+          "unit_id": "Modbus unit ID",
+          "username": "Local WUI user",
+          "password": "Local WUI password"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot connect to the PoolManager",
+      "invalid_auth": "The local WUI credentials are invalid",
+      "invalid_response": "The device returned an invalid response"
+    },
+    "abort": {
+      "already_configured": "This PoolManager is already configured"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "PoolManager read options",
+        "description": "Polling and capabilities remain local. Both write scopes are disabled by default and separately enabled. Backwash control only starts the complete program configured on the device; it cannot stop or change it.",
+        "data": {
+          "redox_enabled": "Redox probe installed",
+          "scan_interval": "Polling interval (seconds)",
+          "backwash_control_enabled": "Enable one-shot backwash start (lab beta)",
+          "pump_control_enabled": "Enable filter-pump control (lab beta)",
+          "pump_access_code": "Filter-pump access code"
+        },
+        "data_description": {
+          "redox_enabled": "Disable this if the PoolManager has no Redox probe.",
+          "scan_interval": "75 to 3600 seconds to respect the observed PM5 TCP cooldown.",
+          "backwash_control_enabled": "Disabled by default. The button sends one start command only when the pump, flow, alarm, and backwash states are safe. The device controls duration and completion.",
+          "pump_control_enabled": "Disabled by default. Enabling creates one non-optimistic mode select.",
+          "pump_access_code": "Required when enabling control for the first time. Disabling control removes the stored code."
+        }
+      }
+    },
+    "error": {
+      "access_code_required": "Enter the filter-pump access code before enabling control"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "ph": { "name": "pH value" },
+      "chlorine": { "name": "Free chlorine" },
+      "redox": { "name": "Redox" },
+      "water_temperature": { "name": "Water temperature" },
+      "battery_voltage": { "name": "Backup battery" },
+      "ph_setpoint": { "name": "pH setpoint" },
+      "chlorine_setpoint": { "name": "Chlorine setpoint" },
+      "redox_setpoint": { "name": "Redox setpoint" },
+      "ph_minus_canister": { "name": "pH minus canister" },
+      "chlorine_canister": { "name": "Chlorine canister" },
+      "alarm_status": {
+        "name": "Alarm status",
+        "state": {
+          "ok": "OK",
+          "warning": "Warning",
+          "critical": "Critical"
+        }
+      },
+      "pump_mode": {
+        "name": "Filter pump mode",
+        "state": {
+          "eco": "Eco",
+          "normal": "Normal",
+          "high": "High",
+          "auto": "Auto",
+          "off": "Off"
+        }
+      },
+      "backwash_mode": {
+        "name": "Backwash mode",
+        "state": {
+          "auto": "Auto",
+          "off": "Off"
+        }
+      },
+      "pump_active_operation": {
+        "name": "Current pump operation",
+        "state": {
+          "off": "Off",
+          "normal": "Normal operation",
+          "elevated": "Elevated operation",
+          "eco": "Eco operation",
+          "high": "High operation",
+          "active": "Active",
+          "unknown": "Unknown"
+        }
+      },
+      "active_schedules": { "name": "Active schedule intervals" },
+      "pump_runtime_today": { "name": "Pump runtime today" },
+      "last_backwash": { "name": "Last backwash" },
+      "last_backwash_duration": { "name": "Last backwash duration" },
+      "pump_control_status": {
+        "name": "Pump control status",
+        "state": {
+          "idle": "No command yet",
+          "pending": "Waiting for confirmation",
+          "confirmed": "Confirmed",
+          "failed": "Failed"
+        }
+      },
+      "backwash_control_status": {
+        "name": "Backwash start status",
+        "state": {
+          "idle": "No command yet",
+          "pending": "Waiting for confirmation",
+          "confirmed": "Start confirmed",
+          "failed": "Failed"
+        }
+      },
+      "last_update": { "name": "Last update" }
+    },
+    "select": {
+      "pump_mode_control": {
+        "name": "Filter-pump control (lab beta)",
+        "state": {
+          "eco": "Eco",
+          "normal": "Normal",
+          "high": "High",
+          "auto": "Auto",
+          "off": "Off"
+        }
+      }
+    },
+    "button": {
+      "backwash_start": { "name": "Start backwash program (lab beta)" }
+    },
+    "binary_sensor": {
+      "flow": { "name": "Flow" },
+      "alarm": { "name": "Alarm" },
+      "critical_alarm": { "name": "Critical alarm" },
+      "warning": { "name": "Warning" },
+      "read_problem": { "name": "Data read problem" },
+      "pump_running": { "name": "Filter pump" },
+      "backwash_running": { "name": "Backwash" }
+    }
+  }
+}

@@ -1,0 +1,686 @@
+"""Read-only local client for the BAYROL PoolManager."""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import suppress
+import logging
+import struct
+from datetime import UTC, datetime
+
+from aiohttp import ClientError, ClientSession
+
+from .const import (
+    ALARM_XML_ITEM,
+    BACKWASH_CONFIRM_ATTEMPTS,
+    BACKWASH_CONFIRM_INTERVAL_SECONDS,
+    CANISTER_XML_ITEMS,
+    DEFAULT_TIMEOUT_SECONDS,
+    MEASUREMENTS,
+    PUMP_READBACK_ATTEMPTS,
+    WUI_BACKWASH_MODE_KEY,
+    WUI_BACKWASH_MODES,
+    WUI_BACKWASH_PAGE_COMMAND,
+    WUI_BACKWASH_STATUS_KEY,
+    WUI_BACKWASH_START_KEY,
+    WUI_BACKWASH_START_VALUE,
+    WUI_PUMP_ACTIVE_TEXT_KEY,
+    WUI_PUMP_MODE_KEY,
+    WUI_PUMP_MODE_VALUES,
+    WUI_PUMP_MODES,
+    WUI_PUMP_PAGE_COMMAND,
+    WUI_PUMP_STATUS_KEY,
+    WUI_READ_KEYS,
+    WUI_SCHEDULE_KEYS,
+    WUI_TRANSPORT_RETRY_DELAY_SECONDS,
+    XML_PATH,
+)
+from .models import BayrolSnapshot, ScheduleInterval, WuiSnapshot
+from .parser import (
+    BayrolProtocolError,
+    build_modbus_read_request,
+    clean_wui_text,
+    parse_alarm_overview,
+    parse_addon_led_running,
+    parse_canister_liters,
+    parse_modbus_read_response,
+    parse_pump_operation,
+    parse_schedule_interval,
+    parse_wui_access_code_field,
+    parse_wui_sid,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class BayrolConnectionError(Exception):
+    """Raised when the PoolManager cannot provide its primary data."""
+
+
+class BayrolAuthenticationError(Exception):
+    """Raised when the local WUI login cannot read its allowlisted data."""
+
+
+class BayrolWriteError(Exception):
+    """Raised when the guarded filter-pump mode write cannot be completed."""
+
+
+class BayrolWriteVerificationError(BayrolWriteError):
+    """Raised when the local read-back does not confirm a pump mode write."""
+
+
+class BayrolApi:
+    """Async PoolManager API with one explicitly guarded write scope."""
+
+    def __init__(
+        self,
+        session: ClientSession,
+        host: str,
+        port: int,
+        unit_id: int,
+        username: str | None = None,
+        password: str | None = None,
+        redox_enabled: bool = True,
+        pump_control_enabled: bool = False,
+        pump_access_code: str | None = None,
+        backwash_control_enabled: bool = False,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    ) -> None:
+        self.session = session
+        self.host = host
+        self.port = port
+        self.unit_id = unit_id
+        self.username = username
+        self.password = password
+        self.redox_enabled = redox_enabled
+        self.pump_control_enabled = pump_control_enabled
+        self.pump_access_code = pump_access_code
+        self.backwash_control_enabled = backwash_control_enabled
+        self.timeout = timeout
+        self._transaction_id = 0
+        self._wui_sid: str | None = None
+        self._wui_lock = asyncio.Lock()
+        self._pump_access_granted = False
+        self._backwash_start_armed = False
+        self._backwash_command_pending = False
+
+    @property
+    def configuration_url(self) -> str:
+        """Return the local PoolManager web URL."""
+        return f"http://{self.host}/"
+
+    async def async_probe(self) -> None:
+        """Verify that a known read-only register is available."""
+        await self._async_read_registers((("ph", 4, 4001, 100.0),))
+
+    async def async_probe_wui(self) -> None:
+        """Verify credentials with one allowlisted WUI read."""
+        if not self.username or self.password is None:
+            raise BayrolAuthenticationError("WUI credentials are missing")
+        values = await self._async_wui_get((WUI_PUMP_MODE_KEY,))
+        if WUI_PUMP_MODE_KEY not in values:
+            raise BayrolAuthenticationError(
+                "WUI login returned no pump mode"
+            )
+
+    async def async_fetch_snapshot(self) -> BayrolSnapshot:
+        """Read measurements, alarms, and canister estimates."""
+        try:
+            definitions = tuple(
+                definition
+                for definition in MEASUREMENTS
+                if self.redox_enabled
+                or definition[0] not in {"redox", "redox_setpoint"}
+            )
+            measurements = await self._async_read_registers(definitions)
+        except (OSError, asyncio.TimeoutError, BayrolProtocolError) as err:
+            raise BayrolConnectionError(
+                f"Cannot read Modbus data from {self.host}"
+            ) from err
+
+        xml_errors: list[str] = []
+        active_alarms: dict[int, str] | None
+        try:
+            alarm_result = await self._async_fetch_xml(ALARM_XML_ITEM)
+        except BayrolConnectionError as err:
+            active_alarms = None
+            xml_errors.append("alarm_overview")
+            _LOGGER.debug("Alarm XML read failed: %s", err)
+        else:
+            try:
+                active_alarms = parse_alarm_overview(alarm_result)
+            except BayrolProtocolError as err:
+                active_alarms = None
+                xml_errors.append("alarm_overview")
+                _LOGGER.debug("Alarm XML parse failed: %s", err)
+
+        canisters: dict[str, float | None] = {}
+        # The embedded PM5 HTTP server is intentionally queried serially. It
+        # occasionally drops one of several concurrent XML requests.
+        for key, item in CANISTER_XML_ITEMS.items():
+            try:
+                result = await self._async_fetch_xml(item)
+            except BayrolConnectionError as err:
+                canisters[key] = None
+                xml_errors.append(key)
+                _LOGGER.debug("%s XML read failed: %s", key, err)
+            else:
+                canisters[key] = parse_canister_liters(result)
+                if canisters[key] is None:
+                    xml_errors.append(key)
+
+        wui: WuiSnapshot | None = None
+        wui_error = False
+        if self.username and self.password is not None:
+            try:
+                wui_values = await self._async_wui_get(WUI_READ_KEYS)
+                wui = self._parse_wui_snapshot(wui_values)
+            except (
+                BayrolAuthenticationError,
+                BayrolConnectionError,
+                BayrolProtocolError,
+            ) as err:
+                wui_error = True
+                _LOGGER.debug("WUI read failed: %s", err)
+
+        return BayrolSnapshot(
+            measurements=measurements,
+            active_alarms=active_alarms,
+            canisters=canisters,
+            wui=wui,
+            updated_at=datetime.now(UTC),
+            xml_errors=tuple(xml_errors),
+            wui_error=wui_error,
+        )
+
+    async def _async_read_registers(
+        self,
+        definitions: tuple[tuple[str, int, int, float], ...],
+    ) -> dict[str, float]:
+        reader: asyncio.StreamReader
+        writer: asyncio.StreamWriter
+        async with asyncio.timeout(self.timeout):
+            reader, writer = await asyncio.open_connection(
+                self.host, self.port
+            )
+            try:
+                values: dict[str, float] = {}
+                for key, function_code, address, divisor in definitions:
+                    self._transaction_id = (self._transaction_id + 1) & 0xFFFF
+                    request = build_modbus_read_request(
+                        self._transaction_id,
+                        self.unit_id,
+                        function_code,
+                        address,
+                    )
+                    writer.write(request)
+                    await writer.drain()
+                    header = await reader.readexactly(7)
+                    length = struct.unpack(">H", header[4:6])[0]
+                    if length < 2 or length > 254:
+                        raise BayrolProtocolError(
+                            "Invalid Modbus payload length"
+                        )
+                    body = await reader.readexactly(length - 1)
+                    raw = parse_modbus_read_response(
+                        header + body,
+                        expected_transaction_id=self._transaction_id,
+                        expected_unit_id=self.unit_id,
+                        expected_function_code=function_code,
+                    )
+                    values[key] = raw / divisor
+                return values
+            finally:
+                writer.close()
+                with suppress(OSError):
+                    await writer.wait_closed()
+
+    async def _async_fetch_xml(self, item: str) -> bytes:
+        last_error: BaseException | None = None
+        for attempt in range(2):
+            try:
+                async with asyncio.timeout(self.timeout):
+                    async with self.session.get(
+                        f"http://{self.host}{XML_PATH}",
+                        params={"xmlitem": item},
+                    ) as response:
+                        response.raise_for_status()
+                        return await response.read()
+            except (ClientError, OSError, asyncio.TimeoutError) as err:
+                last_error = err
+                if attempt == 0:
+                    # The embedded PM5 web server drops an XML request when
+                    # another poller hits it at the same instant.
+                    await asyncio.sleep(0.75)
+        raise BayrolConnectionError(
+            f"Cannot read XML item {item} from {self.host}"
+        ) from last_error
+
+    async def _async_wui_get(
+        self, keys: tuple[str, ...]
+    ) -> dict[str, str]:
+        """Read a fixed set of WUI values."""
+        if not set(keys).issubset(WUI_READ_KEYS):
+            raise ValueError("Refusing a WUI key outside the read allowlist")
+        async with self._wui_lock:
+            return await self._async_wui_get_locked(keys)
+
+    async def _async_wui_get_locked(
+        self, keys: tuple[str, ...]
+    ) -> dict[str, str]:
+        """Read allowlisted values while the WUI operation lock is held."""
+        last_connection_error: BayrolConnectionError | None = None
+        for attempt in range(2):
+            try:
+                if self._wui_sid is None:
+                    await self._async_wui_login()
+                response = await self._async_wui_post({"get": list(keys)})
+            except BayrolConnectionError as err:
+                last_connection_error = err
+                self._wui_sid = None
+                self._pump_access_granted = False
+                if attempt == 0:
+                    await asyncio.sleep(
+                        WUI_TRANSPORT_RETRY_DELAY_SECONDS
+                    )
+                    continue
+                raise
+            data = response.get("data")
+            if isinstance(data, dict) and all(key in data for key in keys):
+                return {key: str(data[key]) for key in keys}
+            self._wui_sid = None
+            self._pump_access_granted = False
+            if attempt == 0:
+                continue
+        if last_connection_error is not None:
+            raise last_connection_error
+        raise BayrolAuthenticationError(
+            "WUI did not return all requested read-only values"
+        )
+
+    async def async_set_pump_mode(self, mode: str) -> str:
+        """Set exactly one allowlisted pump mode and verify it locally.
+
+        The device write itself is attempted exactly once. A transport error
+        or an inconclusive response is never followed by an automatic retry.
+        """
+        if not self.pump_control_enabled:
+            raise BayrolWriteError("Filter-pump control is disabled")
+        if not self.pump_access_code:
+            raise BayrolAuthenticationError(
+                "Filter-pump access code is missing"
+            )
+        try:
+            raw_value = WUI_PUMP_MODE_VALUES[mode]
+        except KeyError as err:
+            raise ValueError("Refusing an unknown filter-pump mode") from err
+
+        async with self._wui_lock:
+            # Confirm a valid user session before entering the write phase.
+            await self._async_wui_get_locked((WUI_PUMP_MODE_KEY,))
+            await self._async_ensure_pump_access_locked()
+            write_error: Exception | None = None
+            try:
+                await self._async_wui_post(
+                    {"set": {WUI_PUMP_MODE_KEY: raw_value}}
+                )
+            except (BayrolConnectionError, BayrolProtocolError) as err:
+                # Never repeat the write. A lost HTTP response does not prove
+                # that the device ignored the command, so read back only.
+                write_error = err
+
+            readback_error: Exception | None = None
+            readback: dict[str, str] | None = None
+            for attempt in range(PUMP_READBACK_ATTEMPTS):
+                if attempt:
+                    await asyncio.sleep(
+                        WUI_TRANSPORT_RETRY_DELAY_SECONDS
+                    )
+                try:
+                    readback = await self._async_wui_get_locked(
+                        (WUI_PUMP_MODE_KEY,)
+                    )
+                except (
+                    BayrolAuthenticationError,
+                    BayrolConnectionError,
+                    BayrolProtocolError,
+                ) as err:
+                    readback_error = err
+                    continue
+                if readback[WUI_PUMP_MODE_KEY] == raw_value:
+                    return WUI_PUMP_MODES[raw_value]
+
+            if readback is None:
+                raise BayrolWriteVerificationError(
+                    "Filter-pump mode read-back failed"
+                ) from readback_error
+            if write_error is not None:
+                raise BayrolWriteError(
+                    "Filter-pump write response was lost and read-back "
+                    "did not confirm the requested mode"
+                ) from write_error
+            else:
+                raise BayrolWriteVerificationError(
+                    "Filter-pump mode read-back did not match"
+                )
+
+    async def async_start_backwash(self) -> bool:
+        """Start the built-in backwash program once and confirm activity.
+
+        The start write is attempted exactly once. All subsequent operations
+        are read-only; neither a retry, duration write, nor stop command exists.
+        """
+        if not self.backwash_control_enabled:
+            raise BayrolWriteError("Backwash start control is disabled")
+        if self._backwash_command_pending:
+            raise BayrolWriteError(
+                "Backwash start confirmation is already pending"
+            )
+
+        keys = (
+            WUI_BACKWASH_MODE_KEY,
+            WUI_BACKWASH_STATUS_KEY,
+            WUI_PUMP_STATUS_KEY,
+        )
+        self._backwash_command_pending = True
+        write_error: Exception | None = None
+        try:
+            async with self._wui_lock:
+                current = await self._async_wui_get_locked(keys)
+                if current[WUI_BACKWASH_MODE_KEY] != "1":
+                    raise BayrolWriteError(
+                        "Backwash mode is not automatic"
+                    )
+                if parse_addon_led_running(
+                    current[WUI_BACKWASH_STATUS_KEY]
+                ) is not False:
+                    raise BayrolWriteError(
+                        "Backwash state is not confirmed idle"
+                    )
+                if parse_addon_led_running(
+                    current[WUI_PUMP_STATUS_KEY]
+                ) is not True:
+                    raise BayrolWriteError(
+                        "Filter pump is not confirmed running"
+                    )
+
+                # The PM5 exposes function writes only after their owning
+                # page has been opened in the same authenticated session.
+                await self._async_ensure_backwash_page_locked()
+
+                self._backwash_start_armed = True
+                try:
+                    await self._async_wui_post(
+                        {
+                            "set": {
+                                WUI_BACKWASH_START_KEY:
+                                    WUI_BACKWASH_START_VALUE
+                            }
+                        }
+                    )
+                except (BayrolConnectionError, BayrolProtocolError) as err:
+                    # Never repeat the start. Confirm actual state below.
+                    write_error = err
+                finally:
+                    self._backwash_start_armed = False
+
+            for attempt in range(BACKWASH_CONFIRM_ATTEMPTS):
+                if attempt:
+                    await asyncio.sleep(
+                        BACKWASH_CONFIRM_INTERVAL_SECONDS
+                    )
+                try:
+                    # Acquire the WUI lock per read so regular coordinator
+                    # polls can publish the real transition while pending.
+                    readback = await self._async_wui_get(
+                        (
+                            WUI_BACKWASH_STATUS_KEY,
+                            WUI_PUMP_STATUS_KEY,
+                            WUI_PUMP_ACTIVE_TEXT_KEY,
+                        )
+                    )
+                except (
+                    BayrolAuthenticationError,
+                    BayrolConnectionError,
+                    BayrolProtocolError,
+                ):
+                    continue
+                if parse_addon_led_running(
+                    readback[WUI_BACKWASH_STATUS_KEY]
+                ) is True or parse_pump_operation(
+                    readback.get(WUI_PUMP_ACTIVE_TEXT_KEY, ""),
+                    parse_addon_led_running(
+                        readback.get(WUI_PUMP_STATUS_KEY, "")
+                    ),
+                ) == "elevated":
+                    return True
+
+            if write_error is not None:
+                raise BayrolWriteError(
+                    "Backwash write response was lost and read-back did not "
+                    "confirm the start"
+                ) from write_error
+            raise BayrolWriteVerificationError(
+                "Backwash start was not confirmed by the device"
+            )
+        finally:
+            self._backwash_command_pending = False
+
+    async def _async_ensure_pump_access_locked(self) -> None:
+        """Grant pump-page access once for the current WUI session."""
+        for attempt in range(2):
+            try:
+                await self._async_ensure_pump_access_once_locked()
+                return
+            except BayrolConnectionError:
+                self._wui_sid = None
+                self._pump_access_granted = False
+                if attempt:
+                    raise
+                await asyncio.sleep(WUI_TRANSPORT_RETRY_DELAY_SECONDS)
+                await self._async_wui_get_locked((WUI_PUMP_MODE_KEY,))
+
+    async def _async_ensure_pump_access_once_locked(self) -> None:
+        """Perform one pump-page access attempt while holding the lock."""
+        if self._pump_access_granted:
+            return
+        page = await self._async_wui_command_page(WUI_PUMP_PAGE_COMMAND)
+        if WUI_PUMP_MODE_KEY in page:
+            self._pump_access_granted = True
+            return
+        field = parse_wui_access_code_field(page)
+        await self._async_wui_post({"set": {field: self.pump_access_code}})
+        page = await self._async_wui_command_page(WUI_PUMP_PAGE_COMMAND)
+        if WUI_PUMP_MODE_KEY not in page:
+            raise BayrolAuthenticationError(
+                "Filter-pump access code was not accepted"
+            )
+        self._pump_access_granted = True
+
+    async def _async_ensure_backwash_page_locked(self) -> None:
+        """Open and verify the read-only backwash page before its function."""
+        for attempt in range(2):
+            try:
+                page = await self._async_wui_command_page(
+                    WUI_BACKWASH_PAGE_COMMAND
+                )
+            except BayrolConnectionError:
+                self._wui_sid = None
+                self._pump_access_granted = False
+                if attempt:
+                    raise
+                await asyncio.sleep(WUI_TRANSPORT_RETRY_DELAY_SECONDS)
+                await self._async_wui_get_locked(
+                    (
+                        WUI_BACKWASH_MODE_KEY,
+                        WUI_BACKWASH_STATUS_KEY,
+                        WUI_PUMP_STATUS_KEY,
+                    )
+                )
+                continue
+            if (
+                WUI_BACKWASH_START_KEY not in page
+                or WUI_BACKWASH_MODE_KEY not in page
+            ):
+                raise BayrolAuthenticationError(
+                    "Backwash page does not expose the start function"
+                )
+            return
+
+    async def _async_wui_command_page(self, command: str) -> str:
+        """Open only one allowlisted local control page."""
+        if command not in {
+            WUI_PUMP_PAGE_COMMAND,
+            WUI_BACKWASH_PAGE_COMMAND,
+        }:
+            raise ValueError("Refusing a WUI page outside the allowlist")
+        if self._wui_sid is None:
+            raise BayrolAuthenticationError("WUI session is missing")
+        try:
+            async with asyncio.timeout(self.timeout):
+                async with self.session.get(
+                    f"http://{self.host}{XML_PATH}",
+                    params={"sid": self._wui_sid, "cmd": command},
+                ) as response:
+                    response.raise_for_status()
+                    return await response.text()
+        except (ClientError, OSError, asyncio.TimeoutError) as err:
+            raise BayrolConnectionError(
+                "Cannot open the allowlisted local control page"
+            ) from err
+
+    async def _async_wui_login(self) -> None:
+        """Create a WUI session and authenticate the configured user."""
+        if not self.username or self.password is None:
+            raise BayrolAuthenticationError("WUI credentials are missing")
+        try:
+            async with asyncio.timeout(self.timeout):
+                async with self.session.get(
+                    f"http://{self.host}{XML_PATH}",
+                    params={"agent": "pc"},
+                ) as response:
+                    response.raise_for_status()
+                    sid = parse_wui_sid(await response.read())
+        except (ClientError, OSError, asyncio.TimeoutError) as err:
+            raise BayrolConnectionError(
+                f"Cannot open WUI session on {self.host}"
+            ) from err
+
+        self._wui_sid = sid
+        self._pump_access_granted = False
+        # These two keys are authentication input fields, not PoolManager
+        # configuration values. No other "set" payload exists in this client.
+        await self._async_wui_post(
+            {
+                "set": {
+                    "9.17401.user": self.username,
+                    "9.17401.pass": self.password,
+                }
+            }
+        )
+
+    async def _async_wui_post(
+        self, payload: dict[str, object]
+    ) -> dict[str, object]:
+        """POST WUI JSON after enforcing the exact operation allowlist."""
+        if set(payload) == {"set"}:
+            values = payload["set"]
+            if not isinstance(values, dict):
+                raise ValueError("Refusing an invalid WUI set")
+            auth_values = {
+                "9.17401.user": self.username,
+                "9.17401.pass": self.password,
+            }
+            is_auth = values == auth_values
+            is_access_code = (
+                len(values) == 1
+                and self.pump_control_enabled
+                and bool(self.pump_access_code)
+                and next(iter(values)).startswith("42.")
+                and next(iter(values)).endswith(".code")
+                and next(iter(values))[3:-5].isdigit()
+                and next(iter(values.values())) == self.pump_access_code
+            )
+            is_pump_mode = (
+                values.keys() == {WUI_PUMP_MODE_KEY}
+                and self.pump_control_enabled
+                and self._pump_access_granted
+                and values[WUI_PUMP_MODE_KEY]
+                in WUI_PUMP_MODE_VALUES.values()
+            )
+            is_backwash_start = (
+                values
+                == {WUI_BACKWASH_START_KEY: WUI_BACKWASH_START_VALUE}
+                and self.backwash_control_enabled
+                and self._backwash_start_armed
+            )
+            if not (
+                is_auth
+                or is_access_code
+                or is_pump_mode
+                or is_backwash_start
+            ):
+                raise ValueError("Refusing a WUI set outside the allowlist")
+        elif set(payload) == {"get"}:
+            values = payload["get"]
+            if not isinstance(values, list) or not set(values).issubset(
+                WUI_READ_KEYS
+            ):
+                raise ValueError("Refusing a WUI key outside the read allowlist")
+        else:
+            raise ValueError("Refusing unsupported WUI payload")
+
+        if self._wui_sid is None:
+            raise BayrolAuthenticationError("WUI session is missing")
+        try:
+            async with asyncio.timeout(self.timeout):
+                async with self.session.post(
+                    f"http://{self.host}{XML_PATH}",
+                    params={"sid": self._wui_sid},
+                    json=payload,
+                ) as response:
+                    response.raise_for_status()
+                    result = await response.json(content_type=None)
+        except (ClientError, OSError, asyncio.TimeoutError, ValueError) as err:
+            raise BayrolConnectionError(
+                f"Cannot communicate with local WUI on {self.host}"
+            ) from err
+        if not isinstance(result, dict):
+            raise BayrolProtocolError("WUI returned no JSON object")
+        return result
+
+    @staticmethod
+    def _parse_wui_snapshot(values: dict[str, str]) -> WuiSnapshot:
+        """Normalize the allowlisted WUI values."""
+        pump_raw = values[WUI_PUMP_MODE_KEY]
+        backwash_raw = values[WUI_BACKWASH_MODE_KEY]
+        try:
+            pump_mode = WUI_PUMP_MODES[pump_raw]
+            backwash_mode = WUI_BACKWASH_MODES[backwash_raw]
+        except KeyError as err:
+            raise BayrolProtocolError(
+                f"Unknown WUI enum value for {err.args[0]}"
+            ) from err
+        pump_running = parse_addon_led_running(
+            values[WUI_PUMP_STATUS_KEY]
+        )
+        pump_active_text = clean_wui_text(
+            values[WUI_PUMP_ACTIVE_TEXT_KEY]
+        )
+        schedules = []
+        for index, key in enumerate(WUI_SCHEDULE_KEYS, start=1):
+            parsed = parse_schedule_interval(values[key], index)
+            schedules.append(ScheduleInterval(**parsed))
+        return WuiSnapshot(
+            pump_mode=pump_mode,
+            backwash_mode=backwash_mode,
+            pump_running=pump_running,
+            pump_operation=parse_pump_operation(
+                pump_active_text, pump_running
+            ),
+            pump_active_text=pump_active_text,
+            backwash_running=parse_addon_led_running(
+                values[WUI_BACKWASH_STATUS_KEY]
+            ),
+            schedules=tuple(schedules),
+        )

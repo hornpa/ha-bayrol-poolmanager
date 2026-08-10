@@ -1,0 +1,11 @@
+dist/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Private lab and deployment documentation; not part of the public project.
+lab/
+BACKWASH_CONTROL_LAB_TEST.md
+PUMP_CONTROL_LAB_TEST.md
+PRODUCTION_ROLLOUT.md
