@@ -382,10 +382,9 @@ class BayrolCoordinator(DataUpdateCoordinator[BayrolSnapshot]):
         if (
             self.backwash_command.state == "pending"
             and snapshot.wui is not None
-            and (
-                snapshot.wui.backwash_running is True
-                or snapshot.wui.pump_operation == "elevated"
-            )
+            # Increased pump power alone can also come from a timer
+            # interval; only the backwash status itself confirms.
+            and snapshot.wui.backwash_running is True
         ):
             self.backwash_command = BackwashCommandStatus(
                 state="confirmed",

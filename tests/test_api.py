@@ -266,6 +266,24 @@ class ApiReadOnlyContractTest(unittest.IsolatedAsyncioTestCase):
             {"get": [const.WUI_PUMP_MODE_KEY, const.WUI_CLOCK_KEY]},
         )
 
+    async def test_device_without_clock_falls_back_to_session_age(
+        self,
+    ) -> None:
+        api = api_module.BayrolApi(object(), "pool.local", 502, 1)
+        api._wui_sid = "no-clock-session"
+        api._async_wui_login = AsyncMock()
+        api._async_wui_post = AsyncMock(
+            side_effect=[
+                {"data": {const.WUI_PUMP_MODE_KEY: "8"}},
+                {"data": {}},
+            ]
+        )
+        first = await api._async_wui_get_locked((const.WUI_PUMP_MODE_KEY,))
+        second = await api._async_wui_get_locked((const.WUI_PUMP_MODE_KEY,))
+        self.assertEqual(first, second)
+        self.assertFalse(api._wui_clock_supported)
+        api._async_wui_login.assert_not_awaited()
+
     async def test_rejects_malformed_payload_shapes(self) -> None:
         api = api_module.BayrolApi(
             object(),
@@ -1120,6 +1138,7 @@ class BackwashScheduleContractTest(unittest.IsolatedAsyncioTestCase):
             '<span id="41.10007.value">03.12.2026</span>'
             "<span id='41.10005.value'> 10.12.2026 </span>"
             '<span class="x" id="41.10006.value" title="t">01.01.2011</span>'
+            '<span data-id="41.1.value" id="other">9</span>'
         )
         self.assertEqual(
             parser.parse_wui_page_values(page),
@@ -1402,6 +1421,29 @@ class BackwashStartWriteContractTest(unittest.IsolatedAsyncioTestCase):
         api._async_wui_post = AsyncMock(return_value={})
 
         self.assertIs(await api.async_start_backwash(), True)
+        api._async_wui_post.assert_awaited_once()
+
+    async def test_already_elevated_pump_does_not_confirm_a_start(
+        self,
+    ) -> None:
+        api = self._control_api()
+        elevated = {
+            const.WUI_BACKWASH_MODE_KEY: "1",
+            const.WUI_BACKWASH_STATUS_KEY: "1",
+            const.WUI_PUMP_STATUS_KEY: "0",
+            const.WUI_PUMP_ACTIVE_TEXT_KEY: "Filterpumpe (erhöht)",
+        }
+        # A timer interval already runs the pump at increased power and the
+        # backwash status never lights up.
+        api._async_wui_get_locked = AsyncMock(return_value=elevated)
+        api._async_wui_post = AsyncMock(return_value={})
+        original_sleep = api_module.asyncio.sleep
+        api_module.asyncio.sleep = AsyncMock()
+        try:
+            with self.assertRaises(api_module.BayrolWriteError):
+                await api.async_start_backwash()
+        finally:
+            api_module.asyncio.sleep = original_sleep
         api._async_wui_post.assert_awaited_once()
 
     async def test_rejects_unsafe_device_state_before_write(self) -> None:

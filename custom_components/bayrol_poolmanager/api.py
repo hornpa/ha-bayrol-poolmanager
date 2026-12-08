@@ -164,7 +164,10 @@ class BayrolApi:
         self._wui_cache: dict[str, str] = {}
         self._wui_cache_sid: str | None = None
         self._wui_cache_since = 0.0
-        self._wui_clock_seen = 0.0
+        self._wui_clock_seen: float | None = None
+        # False once a fresh session answered completely but without the
+        # clock; the liveness check then falls back to the session age.
+        self._wui_clock_supported = True
         # Longer timeout for the WUI while a schedule action runs. Modbus and
         # XML reads keep using self.timeout.
         self._wui_timeout_override: float | None = None
@@ -362,7 +365,7 @@ class BayrolApi:
                     self._wui_cache = {}
                     self._wui_cache_sid = self._wui_sid
                     self._wui_cache_since = time.monotonic()
-                    self._wui_clock_seen = 0.0
+                    self._wui_clock_seen = None
                 response = await self._async_wui_post(
                     {"get": [*keys, WUI_CLOCK_KEY]}
                 )
@@ -388,11 +391,23 @@ class BayrolApi:
                     self._wui_clock_seen = time.monotonic()
             # The clock changes every minute. An answer without it after
             # that time is not a credible "nothing changed".
-            alive = (
-                time.monotonic() - self._wui_clock_seen
+            complete = all(key in self._wui_cache for key in keys)
+            if (
+                complete
+                and self._wui_clock_seen is None
+                and isinstance(data, dict)
+                and all(key in data for key in keys)
+            ):
+                # A brand-new session delivered everything except the
+                # clock: this device does not report it. Do not turn that
+                # into a permanent outage.
+                self._wui_clock_supported = False
+            alive = not self._wui_clock_supported or (
+                self._wui_clock_seen is not None
+                and time.monotonic() - self._wui_clock_seen
                 <= WUI_CLOCK_STALE_SECONDS
             )
-            if alive and all(key in self._wui_cache for key in keys):
+            if alive and complete:
                 return {key: self._wui_cache[key] for key in keys}
             self._wui_sid = None
             self._pump_access_granted = False
@@ -562,6 +577,14 @@ class BayrolApi:
                 for name, wanted in steps:
                     value_key, editor_command = fields[name]
                     try:
+                        if (
+                            name == SCHEDULE_FIELD_WEEKDAYS
+                            and wanted == "0"
+                            and desired[SCHEDULE_FIELD_WEEKDAYS] != "0"
+                        ):
+                            # From here on the interval may be off even
+                            # if this step's confirmation fails.
+                            cleared_for_reprogramming = True
                         # A read-back may have renewed the session, which
                         # drops the pump-page access; this is a no-op while
                         # it is still held.
@@ -591,21 +614,16 @@ class BayrolApi:
                         BayrolConnectionError,
                         BayrolProtocolError,
                         BayrolWriteError,
+                        ValueError,
                     ) as err:
                         if cleared_for_reprogramming:
                             raise BayrolWriteError(
                                 f"Timer interval {index} was switched off "
                                 "for reprogramming and could not be "
-                                "completed; it is off now and must be set "
-                                "again"
+                                "completed; it is or may be off now and "
+                                "must be set again"
                             ) from err
                         raise
-                    if (
-                        name == SCHEDULE_FIELD_WEEKDAYS
-                        and wanted == "0"
-                        and desired[SCHEDULE_FIELD_WEEKDAYS] != "0"
-                    ):
-                        cleared_for_reprogramming = True
                 confirmed = await self._async_wui_read_details_locked(keys)
             finally:
                 self._wui_timeout_override = None

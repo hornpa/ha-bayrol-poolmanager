@@ -249,7 +249,7 @@ def parse_schedule_interval(
 
 
 _WUI_SPAN_VALUE_RE = re.compile(
-    r'''<span\b[^>]*\bid=["']([0-9.]+\.value)["'][^>]*>([^<]*)</span>'''
+    r'''<span(?:\s[^>]*)?\sid=["']([0-9.]+\.value)["'][^>]*>([^<]*)</span>'''
 )
 
 

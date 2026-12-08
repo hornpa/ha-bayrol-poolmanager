@@ -286,7 +286,9 @@ class BayrolSensor(BayrolEntity, SensorEntity):
             return False
         snapshot = self.coordinator.data
         description = self.entity_description
-        if description.flow_dependent and snapshot.no_flow is True:
+        # Probe readings are only meaningful with confirmed flow; an
+        # unknown flow state (alarm overview unavailable) does not qualify.
+        if description.flow_dependent and snapshot.no_flow is not False:
             return False
         if description.source == "canister":
             return snapshot.canisters.get(description.key) is not None
