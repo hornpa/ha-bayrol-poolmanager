@@ -10,6 +10,7 @@ PLATFORMS: Final = ["sensor", "binary_sensor", "select", "button"]
 CONF_BACKWASH_CONTROL_ENABLED: Final = "backwash_control_enabled"
 CONF_PUMP_ACCESS_CODE: Final = "pump_access_code"
 CONF_PUMP_CONTROL_ENABLED: Final = "pump_control_enabled"
+CONF_SCHEDULE_CONTROL_ENABLED: Final = "schedule_control_enabled"
 CONF_UNIT_ID: Final = "unit_id"
 CONF_REDOX_ENABLED: Final = "redox_enabled"
 CONF_SCAN_INTERVAL: Final = "scan_interval"
@@ -19,6 +20,8 @@ DEFAULT_UNIT_ID: Final = 1
 DEFAULT_REDOX_ENABLED: Final = True
 DEFAULT_PUMP_CONTROL_ENABLED: Final = False
 DEFAULT_BACKWASH_CONTROL_ENABLED: Final = False
+DEFAULT_SCHEDULE_CONTROL_ENABLED: Final = False
+SERVICE_SET_FILTER_SCHEDULE: Final = "set_filter_schedule"
 # The PM5 Modbus server intermittently ignores a new TCP handshake when it
 # follows a cleanly closed connection after only about 60 seconds. A small
 # margin avoids that device-side cooldown while still sampling the observed
@@ -51,6 +54,66 @@ PUMP_READBACK_ATTEMPTS: Final = 3
 WUI_SCHEDULE_KEYS: Final = tuple(
     f"1.{address}.value" for address in range(1257, 1263)
 )
+# Detail fields of the six freely programmable timer intervals. The device
+# numbers the time fields in two blocks of three, so they are listed
+# explicitly instead of being derived from a base address.
+WUI_SCHEDULE_OPERATION_ADDRESSES: Final = (5184, 5185, 5186, 5187, 5188, 5189)
+WUI_SCHEDULE_WEEKDAY_ADDRESSES: Final = (5203, 5204, 5205, 5206, 5207, 5208)
+WUI_SCHEDULE_START_ADDRESSES: Final = (8533, 8534, 8535, 8539, 8540, 8541)
+WUI_SCHEDULE_END_ADDRESSES: Final = (8536, 8537, 8538, 8542, 8543, 8544)
+SCHEDULE_FIELD_OPERATION: Final = "operation"
+SCHEDULE_FIELD_WEEKDAYS: Final = "weekdays"
+SCHEDULE_FIELD_START: Final = "start"
+SCHEDULE_FIELD_END: Final = "end"
+
+
+def _schedule_fields(position: int) -> dict[str, tuple[str, str]]:
+    """Return field name -> (value key, editor page command)."""
+    operation = WUI_SCHEDULE_OPERATION_ADDRESSES[position]
+    weekdays = WUI_SCHEDULE_WEEKDAY_ADDRESSES[position]
+    start = WUI_SCHEDULE_START_ADDRESSES[position]
+    end = WUI_SCHEDULE_END_ADDRESSES[position]
+    return {
+        SCHEDULE_FIELD_OPERATION: (
+            f"35.{operation}.value",
+            f"26.{operation}.0",
+        ),
+        SCHEDULE_FIELD_WEEKDAYS: (
+            f"36.{weekdays}.value",
+            f"26.{weekdays}.0",
+        ),
+        SCHEDULE_FIELD_START: (f"40.{start}.value", f"27.{start}.0"),
+        SCHEDULE_FIELD_END: (f"40.{end}.value", f"27.{end}.0"),
+    }
+
+
+# Interval index (1-6) -> field name -> (value key, editor page command).
+WUI_SCHEDULE_FIELDS: Final = {
+    position + 1: _schedule_fields(position) for position in range(6)
+}
+WUI_SCHEDULE_DETAIL_KEYS: Final = frozenset(
+    value_key
+    for fields in WUI_SCHEDULE_FIELDS.values()
+    for value_key, _command in fields.values()
+)
+WUI_SCHEDULE_EDITOR_COMMANDS: Final = frozenset(
+    command
+    for fields in WUI_SCHEDULE_FIELDS.values()
+    for _value_key, command in fields.values()
+)
+WUI_SCHEDULE_OPERATIONS: Final = {
+    "1": "off",
+    "2": "normal",
+    "4": "eco",
+    "8": "high",
+}
+WUI_SCHEDULE_OPERATION_VALUES: Final = {
+    operation: raw_value
+    for raw_value, operation in WUI_SCHEDULE_OPERATIONS.items()
+}
+# Bit 0 is Monday, bit 6 is Sunday. A mask of 0 switches the interval off.
+SCHEDULE_WEEKDAYS: Final = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+SCHEDULE_READBACK_ATTEMPTS: Final = 3
 WUI_READ_KEYS: Final = (
     WUI_PUMP_MODE_KEY,
     WUI_BACKWASH_MODE_KEY,

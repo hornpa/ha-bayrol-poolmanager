@@ -28,9 +28,11 @@ from .const import (
     CONF_BACKWASH_CONTROL_ENABLED,
     CONF_PUMP_CONTROL_ENABLED,
     CONF_SCAN_INTERVAL,
+    CONF_SCHEDULE_CONTROL_ENABLED,
     DEFAULT_BACKWASH_CONTROL_ENABLED,
     DEFAULT_PUMP_CONTROL_ENABLED,
     DEFAULT_SCAN_INTERVAL_SECONDS,
+    DEFAULT_SCHEDULE_CONTROL_ENABLED,
     DOMAIN,
 )
 from .history import BayrolOperatingHistory
@@ -74,6 +76,10 @@ class BayrolCoordinator(DataUpdateCoordinator[BayrolSnapshot]):
             DEFAULT_BACKWASH_CONTROL_ENABLED,
         )
         self.backwash_command = BackwashCommandStatus()
+        self.schedule_control_enabled = config_entry.options.get(
+            CONF_SCHEDULE_CONTROL_ENABLED,
+            DEFAULT_SCHEDULE_CONTROL_ENABLED,
+        )
         self.history = BayrolOperatingHistory()
         self._timezone = ZoneInfo(hass.config.time_zone)
         self._history_store: Store[dict[str, object]] = Store(
@@ -212,6 +218,28 @@ class BayrolCoordinator(DataUpdateCoordinator[BayrolSnapshot]):
                 wui=replace(self.data.wui, pump_mode=confirmed_mode),
             )
         self.async_update_listeners()
+
+    async def async_set_schedule_interval(
+        self,
+        index: int,
+        *,
+        weekdays_mask: int,
+        start: str,
+        end: str,
+        operation: str,
+    ) -> dict[str, str]:
+        """Program one timer interval, then publish the device's own view."""
+        if not self.schedule_control_enabled:
+            raise BayrolWriteError("Filter-schedule control is disabled")
+        confirmed = await self.api.async_set_schedule_interval(
+            index,
+            weekdays_mask=weekdays_mask,
+            start=start,
+            end=end,
+            operation=operation,
+        )
+        await self.async_request_refresh()
+        return confirmed
 
     @property
     def can_start_backwash(self) -> bool:

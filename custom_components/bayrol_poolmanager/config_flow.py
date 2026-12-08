@@ -29,6 +29,7 @@ from .const import (
     CONF_PUMP_ACCESS_CODE,
     CONF_PUMP_CONTROL_ENABLED,
     CONF_REDOX_ENABLED,
+    CONF_SCHEDULE_CONTROL_ENABLED,
     CONF_SCAN_INTERVAL,
     CONF_UNIT_ID,
     DEFAULT_BACKWASH_CONTROL_ENABLED,
@@ -36,6 +37,7 @@ from .const import (
     DEFAULT_PORT,
     DEFAULT_PUMP_CONTROL_ENABLED,
     DEFAULT_REDOX_ENABLED,
+    DEFAULT_SCHEDULE_CONTROL_ENABLED,
     DEFAULT_SCAN_INTERVAL_SECONDS,
     DEFAULT_UNIT_ID,
     DOMAIN,
@@ -238,6 +240,20 @@ class BayrolOptionsFlow(config_entries.OptionsFlowWithReload):
                         else options.get(
                             CONF_PUMP_CONTROL_ENABLED,
                             DEFAULT_PUMP_CONTROL_ENABLED,
+                        )
+                    ),
+                ): cv.boolean,
+                vol.Required(
+                    CONF_SCHEDULE_CONTROL_ENABLED,
+                    default=(
+                        user_input.get(
+                            CONF_SCHEDULE_CONTROL_ENABLED,
+                            DEFAULT_SCHEDULE_CONTROL_ENABLED,
+                        )
+                        if user_input
+                        else options.get(
+                            CONF_SCHEDULE_CONTROL_ENABLED,
+                            DEFAULT_SCHEDULE_CONTROL_ENABLED,
                         )
                     ),
                 ): cv.boolean,

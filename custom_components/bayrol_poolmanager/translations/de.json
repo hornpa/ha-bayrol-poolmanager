@@ -27,12 +27,13 @@
     "step": {
       "init": {
         "title": "PoolManager-Leseoptionen",
-        "description": "Abfrage und Fähigkeiten bleiben lokal. Beide Schreibbereiche sind standardmäßig aus und werden getrennt freigeschaltet. Die Rückspülsteuerung startet nur das vollständig am Gerät konfigurierte Programm; sie kann es weder stoppen noch verändern.",
+        "description": "Abfrage und Fähigkeiten bleiben lokal. Alle Schreibbereiche sind standardmäßig aus und werden getrennt freigeschaltet. Die Rückspülsteuerung startet nur das vollständig am Gerät konfigurierte Programm; sie kann es weder stoppen noch verändern.",
         "data": {
           "redox_enabled": "Redox-Sonde vorhanden",
           "scan_interval": "Abfrageintervall (Sekunden)",
           "backwash_control_enabled": "Einmaligen Rückspülstart aktivieren (Lab-Beta)",
           "pump_control_enabled": "Filterpumpensteuerung aktivieren (Lab-Beta)",
+          "schedule_control_enabled": "Programmieren der Filterpumpen-Zeitschaltuhr aktivieren (Lab-Beta)",
           "pump_access_code": "Filterpumpen-Freigabecode"
         },
         "data_description": {
@@ -40,7 +41,8 @@
           "scan_interval": "75 bis 3600 Sekunden wegen des beobachteten PM5-TCP-Cooldowns.",
           "backwash_control_enabled": "Standardmäßig aus. Die Schaltfläche sendet genau einen Startbefehl, wenn Pumpen-, Durchfluss-, Alarm- und Rückspülstatus sicher sind. Dauer und Ende steuert das Gerät.",
           "pump_control_enabled": "Standardmäßig aus. Aktiviert genau eine nicht-optimistische Modus-Auswahl.",
-          "pump_access_code": "Beim ersten Aktivieren erforderlich. Beim Deaktivieren wird der gespeicherte Code gelöscht."
+          "schedule_control_enabled": "Standardmäßig aus. Aktiviert die Aktion, die die sechs Zeitintervalle der Filterpumpe programmiert. Nutzt den Filterpumpen-Freigabecode.",
+          "pump_access_code": "Beim ersten Aktivieren der Pumpen- oder Zeitschaltuhr-Steuerung erforderlich. Sind beide aus, wird der gespeicherte Code gelöscht."
         }
       }
     },
@@ -50,16 +52,36 @@
   },
   "entity": {
     "sensor": {
-      "ph": { "name": "pH-Wert" },
-      "chlorine": { "name": "Freies Chlor" },
-      "redox": { "name": "Redox" },
-      "water_temperature": { "name": "Wassertemperatur" },
-      "battery_voltage": { "name": "Pufferbatterie" },
-      "ph_setpoint": { "name": "pH-Sollwert" },
-      "chlorine_setpoint": { "name": "Chlor-Sollwert" },
-      "redox_setpoint": { "name": "Redox-Sollwert" },
-      "ph_minus_canister": { "name": "pH-Minus-Kanister" },
-      "chlorine_canister": { "name": "Chlor-Kanister" },
+      "ph": {
+        "name": "pH-Wert"
+      },
+      "chlorine": {
+        "name": "Freies Chlor"
+      },
+      "redox": {
+        "name": "Redox"
+      },
+      "water_temperature": {
+        "name": "Wassertemperatur"
+      },
+      "battery_voltage": {
+        "name": "Pufferbatterie"
+      },
+      "ph_setpoint": {
+        "name": "pH-Sollwert"
+      },
+      "chlorine_setpoint": {
+        "name": "Chlor-Sollwert"
+      },
+      "redox_setpoint": {
+        "name": "Redox-Sollwert"
+      },
+      "ph_minus_canister": {
+        "name": "pH-Minus-Kanister"
+      },
+      "chlorine_canister": {
+        "name": "Chlor-Kanister"
+      },
       "alarm_status": {
         "name": "Alarmstatus",
         "state": {
@@ -97,10 +119,18 @@
           "unknown": "Unbekannt"
         }
       },
-      "active_schedules": { "name": "Aktive Zeitintervalle" },
-      "pump_runtime_today": { "name": "Pumpenlaufzeit heute" },
-      "last_backwash": { "name": "Letzte Rückspülung" },
-      "last_backwash_duration": { "name": "Dauer der letzten Rückspülung" },
+      "active_schedules": {
+        "name": "Aktive Zeitintervalle"
+      },
+      "pump_runtime_today": {
+        "name": "Pumpenlaufzeit heute"
+      },
+      "last_backwash": {
+        "name": "Letzte Rückspülung"
+      },
+      "last_backwash_duration": {
+        "name": "Dauer der letzten Rückspülung"
+      },
       "pump_control_status": {
         "name": "Status der Pumpensteuerung",
         "state": {
@@ -119,7 +149,9 @@
           "failed": "Fehlgeschlagen"
         }
       },
-      "last_update": { "name": "Letzte Aktualisierung" }
+      "last_update": {
+        "name": "Letzte Aktualisierung"
+      }
     },
     "select": {
       "pump_mode_control": {
@@ -134,16 +166,85 @@
       }
     },
     "button": {
-      "backwash_start": { "name": "Rückspülprogramm starten (Lab-Beta)" }
+      "backwash_start": {
+        "name": "Rückspülprogramm starten (Lab-Beta)"
+      }
     },
     "binary_sensor": {
-      "flow": { "name": "Durchfluss" },
-      "alarm": { "name": "Alarm" },
-      "critical_alarm": { "name": "Kritischer Alarm" },
-      "warning": { "name": "Warnung" },
-      "read_problem": { "name": "Datenabruf gestört" },
-      "pump_running": { "name": "Filterpumpe" },
-      "backwash_running": { "name": "Rückspülung" }
+      "flow": {
+        "name": "Durchfluss"
+      },
+      "alarm": {
+        "name": "Alarm"
+      },
+      "critical_alarm": {
+        "name": "Kritischer Alarm"
+      },
+      "warning": {
+        "name": "Warnung"
+      },
+      "read_problem": {
+        "name": "Datenabruf gestört"
+      },
+      "pump_running": {
+        "name": "Filterpumpe"
+      },
+      "backwash_running": {
+        "name": "Rückspülung"
+      }
+    }
+  },
+  "services": {
+    "set_filter_schedule": {
+      "name": "Zeitintervall der Filterpumpe setzen",
+      "description": "Programmiert eines der sechs Zeitintervalle der Filterpumpe. Jedes geänderte Feld wird genau einmal geschrieben und durch Rücklesen am PoolManager bestätigt.",
+      "fields": {
+        "config_entry_id": {
+          "name": "PoolManager",
+          "description": "Nur nötig, wenn mehr als ein PoolManager eingerichtet ist."
+        },
+        "interval": {
+          "name": "Zeitintervall",
+          "description": "Nummer des Zeitintervalls, 1 bis 6."
+        },
+        "weekdays": {
+          "name": "Wochentage",
+          "description": "Tage, an denen das Intervall gilt. Eine leere Auswahl schaltet das Intervall aus."
+        },
+        "start": {
+          "name": "Einschaltzeit",
+          "description": "Uhrzeit, zu der das Intervall beginnt."
+        },
+        "end": {
+          "name": "Ausschaltzeit",
+          "description": "Uhrzeit, zu der das Intervall endet."
+        },
+        "operation": {
+          "name": "Betriebsart",
+          "description": "Betriebsart der Pumpe während des Intervalls."
+        }
+      }
+    }
+  },
+  "selector": {
+    "schedule_weekday": {
+      "options": {
+        "mon": "Montag",
+        "tue": "Dienstag",
+        "wed": "Mittwoch",
+        "thu": "Donnerstag",
+        "fri": "Freitag",
+        "sat": "Samstag",
+        "sun": "Sonntag"
+      }
+    },
+    "schedule_operation": {
+      "options": {
+        "off": "Filterpumpe aus",
+        "normal": "Normal-Betrieb",
+        "eco": "Eco-Betrieb",
+        "high": "Erhöhte Leistung"
+      }
     }
   }
 }

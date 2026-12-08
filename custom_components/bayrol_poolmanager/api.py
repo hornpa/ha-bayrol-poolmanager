@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from contextlib import suppress
 import logging
 import struct
@@ -18,6 +19,11 @@ from .const import (
     DEFAULT_TIMEOUT_SECONDS,
     MEASUREMENTS,
     PUMP_READBACK_ATTEMPTS,
+    SCHEDULE_FIELD_END,
+    SCHEDULE_FIELD_OPERATION,
+    SCHEDULE_FIELD_START,
+    SCHEDULE_FIELD_WEEKDAYS,
+    SCHEDULE_READBACK_ATTEMPTS,
     WUI_BACKWASH_MODE_KEY,
     WUI_BACKWASH_MODES,
     WUI_BACKWASH_PAGE_COMMAND,
@@ -31,6 +37,10 @@ from .const import (
     WUI_PUMP_PAGE_COMMAND,
     WUI_PUMP_STATUS_KEY,
     WUI_READ_KEYS,
+    WUI_SCHEDULE_DETAIL_KEYS,
+    WUI_SCHEDULE_EDITOR_COMMANDS,
+    WUI_SCHEDULE_FIELDS,
+    WUI_SCHEDULE_OPERATION_VALUES,
     WUI_SCHEDULE_KEYS,
     WUI_TRANSPORT_RETRY_DELAY_SECONDS,
     XML_PATH,
@@ -69,6 +79,23 @@ class BayrolWriteVerificationError(BayrolWriteError):
     """Raised when the local read-back does not confirm a pump mode write."""
 
 
+_WUI_ALLOWED_READ_KEYS = frozenset(WUI_READ_KEYS) | WUI_SCHEDULE_DETAIL_KEYS
+_SCHEDULE_TIME_RE = re.compile(
+    r"^(?P<hour>[01]\d|2[0-3]):(?P<minute>[0-5]\d)(?::(?P<second>[0-5]\d))?$"
+)
+
+
+def normalize_schedule_time(value: str) -> str:
+    """Return a strict HH:MM:SS time or refuse the value."""
+    match = _SCHEDULE_TIME_RE.match(str(value).strip())
+    if match is None:
+        raise ValueError("Refusing an invalid schedule time")
+    return (
+        f"{match.group('hour')}:{match.group('minute')}:"
+        f"{match.group('second') or '00'}"
+    )
+
+
 class BayrolApi:
     """Async PoolManager API with one explicitly guarded write scope."""
 
@@ -84,6 +111,7 @@ class BayrolApi:
         pump_control_enabled: bool = False,
         pump_access_code: str | None = None,
         backwash_control_enabled: bool = False,
+        schedule_control_enabled: bool = False,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
     ) -> None:
         self.session = session
@@ -96,6 +124,7 @@ class BayrolApi:
         self.pump_control_enabled = pump_control_enabled
         self.pump_access_code = pump_access_code
         self.backwash_control_enabled = backwash_control_enabled
+        self.schedule_control_enabled = schedule_control_enabled
         self.timeout = timeout
         self._transaction_id = 0
         self._wui_sid: str | None = None
@@ -103,6 +132,8 @@ class BayrolApi:
         self._pump_access_granted = False
         self._backwash_start_armed = False
         self._backwash_command_pending = False
+        # Exactly one (key, value) pair that the next schedule write may send.
+        self._schedule_write_armed: tuple[str, str] | None = None
 
     @property
     def configuration_url(self) -> str:
@@ -260,7 +291,7 @@ class BayrolApi:
         self, keys: tuple[str, ...]
     ) -> dict[str, str]:
         """Read a fixed set of WUI values."""
-        if not set(keys).issubset(WUI_READ_KEYS):
+        if not set(keys).issubset(_WUI_ALLOWED_READ_KEYS):
             raise ValueError("Refusing a WUI key outside the read allowlist")
         async with self._wui_lock:
             return await self._async_wui_get_locked(keys)
@@ -363,6 +394,127 @@ class BayrolApi:
                 raise BayrolWriteVerificationError(
                     "Filter-pump mode read-back did not match"
                 )
+
+    async def async_set_schedule_interval(
+        self,
+        index: int,
+        *,
+        weekdays_mask: int,
+        start: str,
+        end: str,
+        operation: str,
+    ) -> dict[str, str]:
+        """Program one timer interval and verify every field locally.
+
+        Only fields that differ from the device are written. Each write is
+        attempted exactly once and confirmed by reading the field back; a
+        failed confirmation stops the sequence without any retry.
+        """
+        if not self.schedule_control_enabled:
+            raise BayrolWriteError("Filter-schedule control is disabled")
+        if not self.pump_access_code:
+            raise BayrolAuthenticationError(
+                "Filter-pump access code is missing"
+            )
+        try:
+            fields = WUI_SCHEDULE_FIELDS[index]
+        except KeyError as err:
+            raise ValueError("Refusing an unknown schedule interval") from err
+        if (
+            isinstance(weekdays_mask, bool)
+            or not isinstance(weekdays_mask, int)
+            or not 0 <= weekdays_mask <= 127
+        ):
+            raise ValueError("Refusing an invalid weekday selection")
+        try:
+            operation_raw = WUI_SCHEDULE_OPERATION_VALUES[operation]
+        except KeyError as err:
+            raise ValueError("Refusing an unknown schedule operation") from err
+        desired = {
+            SCHEDULE_FIELD_OPERATION: operation_raw,
+            SCHEDULE_FIELD_START: normalize_schedule_time(start),
+            SCHEDULE_FIELD_END: normalize_schedule_time(end),
+            SCHEDULE_FIELD_WEEKDAYS: str(weekdays_mask),
+        }
+        # Switching an interval off happens first, switching it on last, so
+        # a half-written interval is never active.
+        order = [
+            SCHEDULE_FIELD_OPERATION,
+            SCHEDULE_FIELD_START,
+            SCHEDULE_FIELD_END,
+            SCHEDULE_FIELD_WEEKDAYS,
+        ]
+        if weekdays_mask == 0:
+            order.insert(0, order.pop())
+        keys = tuple(fields[name][0] for name in order)
+
+        async with self._wui_lock:
+            current = await self._async_wui_get_locked(keys)
+            await self._async_ensure_pump_access_locked()
+            for name in order:
+                value_key, editor_command = fields[name]
+                wanted = desired[name]
+                if current[value_key] == wanted:
+                    continue
+                # Mirror the local web interface: open the editor page of
+                # the field first, then send its single value.
+                await self._async_wui_command_page(editor_command)
+                write_error: Exception | None = None
+                self._schedule_write_armed = (value_key, wanted)
+                try:
+                    await self._async_wui_post({"set": {value_key: wanted}})
+                except (BayrolConnectionError, BayrolProtocolError) as err:
+                    # Never repeat the write; confirm by read-back only.
+                    write_error = err
+                finally:
+                    self._schedule_write_armed = None
+                await self._async_confirm_schedule_field_locked(
+                    value_key, wanted, write_error
+                )
+            confirmed = await self._async_wui_get_locked(keys)
+        if any(
+            confirmed[fields[name][0]] != desired[name] for name in order
+        ):
+            raise BayrolWriteVerificationError(
+                "Filter-schedule read-back did not match"
+            )
+        return {name: confirmed[fields[name][0]] for name in order}
+
+    async def _async_confirm_schedule_field_locked(
+        self,
+        value_key: str,
+        wanted: str,
+        write_error: Exception | None,
+    ) -> None:
+        """Confirm one schedule field by reading it back, never by rewriting."""
+        readback_error: Exception | None = None
+        readback: dict[str, str] | None = None
+        for attempt in range(SCHEDULE_READBACK_ATTEMPTS):
+            if attempt:
+                await asyncio.sleep(WUI_TRANSPORT_RETRY_DELAY_SECONDS)
+            try:
+                readback = await self._async_wui_get_locked((value_key,))
+            except (
+                BayrolAuthenticationError,
+                BayrolConnectionError,
+                BayrolProtocolError,
+            ) as err:
+                readback_error = err
+                continue
+            if readback[value_key] == wanted:
+                return
+        if readback is None:
+            raise BayrolWriteVerificationError(
+                "Filter-schedule read-back failed"
+            ) from readback_error
+        if write_error is not None:
+            raise BayrolWriteError(
+                "Filter-schedule write response was lost and read-back "
+                "did not confirm the requested value"
+            ) from write_error
+        raise BayrolWriteVerificationError(
+            "Filter-schedule read-back did not match"
+        )
 
     async def async_start_backwash(self) -> bool:
         """Start the built-in backwash program once and confirm activity.
@@ -532,7 +684,10 @@ class BayrolApi:
         if command not in {
             WUI_PUMP_PAGE_COMMAND,
             WUI_BACKWASH_PAGE_COMMAND,
-        }:
+        } and not (
+            self.schedule_control_enabled
+            and command in WUI_SCHEDULE_EDITOR_COMMANDS
+        ):
             raise ValueError("Refusing a WUI page outside the allowlist")
         if self._wui_sid is None:
             raise BayrolAuthenticationError("WUI session is missing")
@@ -594,7 +749,10 @@ class BayrolApi:
             is_auth = values == auth_values
             is_access_code = (
                 len(values) == 1
-                and self.pump_control_enabled
+                and (
+                    self.pump_control_enabled
+                    or self.schedule_control_enabled
+                )
                 and bool(self.pump_access_code)
                 and next(iter(values)).startswith("42.")
                 and next(iter(values)).endswith(".code")
@@ -614,17 +772,26 @@ class BayrolApi:
                 and self.backwash_control_enabled
                 and self._backwash_start_armed
             )
+            is_schedule_field = (
+                len(values) == 1
+                and self.schedule_control_enabled
+                and self._pump_access_granted
+                and self._schedule_write_armed is not None
+                and next(iter(values.items())) == self._schedule_write_armed
+                and self._schedule_write_armed[0] in WUI_SCHEDULE_DETAIL_KEYS
+            )
             if not (
                 is_auth
                 or is_access_code
                 or is_pump_mode
                 or is_backwash_start
+                or is_schedule_field
             ):
                 raise ValueError("Refusing a WUI set outside the allowlist")
         elif set(payload) == {"get"}:
             values = payload["get"]
             if not isinstance(values, list) or not set(values).issubset(
-                WUI_READ_KEYS
+                _WUI_ALLOWED_READ_KEYS
             ):
                 raise ValueError("Refusing a WUI key outside the read allowlist")
         else:

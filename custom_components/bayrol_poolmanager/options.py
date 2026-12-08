@@ -5,11 +5,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from .const import CONF_PUMP_ACCESS_CODE, CONF_PUMP_CONTROL_ENABLED
+from .const import (
+    CONF_PUMP_ACCESS_CODE,
+    CONF_PUMP_CONTROL_ENABLED,
+    CONF_SCHEDULE_CONTROL_ENABLED,
+)
 
 
 class PumpAccessCodeRequiredError(ValueError):
-    """Raised when pump control is enabled without an access code."""
+    """Raised when a pump write scope is enabled without an access code."""
 
 
 def prepare_options_update(
@@ -20,7 +24,10 @@ def prepare_options_update(
     access_code = str(
         new_options.pop(CONF_PUMP_ACCESS_CODE, "")
     ).strip()
-    control_enabled = bool(new_options[CONF_PUMP_CONTROL_ENABLED])
+    # Pump-mode and schedule control share the same device access code.
+    control_enabled = bool(new_options[CONF_PUMP_CONTROL_ENABLED]) or bool(
+        new_options.get(CONF_SCHEDULE_CONTROL_ENABLED, False)
+    )
     existing_code = entry_data.get(CONF_PUMP_ACCESS_CODE)
 
     if control_enabled and not (access_code or existing_code):

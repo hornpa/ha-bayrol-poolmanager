@@ -18,6 +18,8 @@ PoolManagers. Ein Zugang zur BAYROL-Cloud ist nicht erforderlich.
 - Filterpumpen-Zeitprogramm
 - Verlauf über die Standard-Historie von Home Assistant
 - optional abgesicherte Auswahl des Filterpumpenmodus
+- optionales Programmieren der sechs Zeitintervalle der
+  Filterpumpen-Zeitschaltuhr
 - optionaler Start des bereits im PoolManager konfigurierten
   Rückspülprogramms
 - Diagnoseinformationen ohne gespeicherte Zugangsdaten
@@ -95,6 +97,37 @@ Vor der ersten Verwendung müssen die örtliche Hydraulik, die
 PoolManager-Konfiguration und sämtliche Sicherheitseinrichtungen geprüft
 werden. Der erste Schaltvorgang sollte direkt an der Anlage beaufsichtigt
 werden.
+
+## Zeitschaltuhr der Filterpumpe
+
+Das Programmieren der Zeitschaltuhr ist standardmäßig deaktiviert und wird in
+den Integrationsoptionen getrennt von der Pumpensteuerung freigegeben. Es
+nutzt denselben Freigabecode der Pumpenseite.
+
+Danach steht die Aktion `bayrol_poolmanager.set_filter_schedule` bereit. Sie
+setzt genau eines der sechs Zeitintervalle:
+
+```yaml
+action: bayrol_poolmanager.set_filter_schedule
+data:
+  interval: 2
+  weekdays: [mon, tue, wed, thu, fri, sat, sun]
+  start: "10:00:00"
+  end: "14:00:00"
+  operation: normal
+```
+
+- `operation` kennt `off`, `normal`, `eco` und `high`.
+- Eine leere Liste bei `weekdays` schaltet das Intervall aus.
+- Es werden nur Felder geschrieben, die vom Gerätestand abweichen. Jedes Feld
+  wird genau einmal gesendet und danach am PoolManager zurückgelesen. Stimmt
+  ein Wert nicht, bricht die Aktion ohne Wiederholung mit einem Fehler ab.
+- Beim Einschalten werden die Wochentage zuletzt geschrieben, beim
+  Ausschalten zuerst. Ein halb geschriebenes Intervall ist dadurch nie aktiv.
+
+Die Zeitschaltuhr wirkt nur, wenn die Betriebsart der Filterpumpe am
+PoolManager auf Zeitschaltuhr steht. Ob sich Intervalle überschneiden oder
+Lücken lassen, prüft die Integration nicht.
 
 ## Rückspülung
 

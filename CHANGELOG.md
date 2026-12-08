@@ -2,6 +2,17 @@
 
 Alle wichtigen Änderungen dieses Projekts werden in dieser Datei dokumentiert.
 
+## 0.7.0 – 2026-12-08
+
+### Neu
+
+- optional aktivierbares Programmieren der sechs Zeitintervalle der
+  Filterpumpen-Zeitschaltuhr über die Aktion
+  `bayrol_poolmanager.set_filter_schedule` (Wochentage, Ein- und
+  Ausschaltzeit, Betriebsart)
+- eigene Sicherheitsfreigabe für die Zeitschaltuhr; jedes Feld wird einmal
+  geschrieben und durch Rücklesen bestätigt
+
 ## 0.6.3 – 2026-08-10
 
 Erste öffentliche Version.

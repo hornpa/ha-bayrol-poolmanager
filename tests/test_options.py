@@ -89,6 +89,34 @@ class OptionsNormalizationTest(unittest.TestCase):
         self.assertNotIn(const.CONF_PUMP_ACCESS_CODE, data)
         self.assertFalse(normalized[const.CONF_PUMP_CONTROL_ENABLED])
 
+    def test_schedule_control_alone_requires_and_keeps_code(self) -> None:
+        user_input = {
+            **self.base_options,
+            const.CONF_PUMP_CONTROL_ENABLED: False,
+            const.CONF_SCHEDULE_CONTROL_ENABLED: True,
+        }
+        with self.assertRaises(options.PumpAccessCodeRequiredError):
+            options.prepare_options_update(self.base_data, user_input)
+
+        new_data, new_options = options.prepare_options_update(
+            {**self.base_data, const.CONF_PUMP_ACCESS_CODE: "test-code"},
+            user_input,
+        )
+        self.assertEqual(new_data[const.CONF_PUMP_ACCESS_CODE], "test-code")
+        self.assertNotIn(const.CONF_PUMP_ACCESS_CODE, new_options)
+
+    def test_disabling_both_write_scopes_removes_code(self) -> None:
+        user_input = {
+            **self.base_options,
+            const.CONF_PUMP_CONTROL_ENABLED: False,
+            const.CONF_SCHEDULE_CONTROL_ENABLED: False,
+        }
+        new_data, _ = options.prepare_options_update(
+            {**self.base_data, const.CONF_PUMP_ACCESS_CODE: "test-code"},
+            user_input,
+        )
+        self.assertNotIn(const.CONF_PUMP_ACCESS_CODE, new_data)
+
 
 class ReloadArchitectureTest(unittest.TestCase):
     def test_options_flow_uses_single_reload_architecture(self) -> None:

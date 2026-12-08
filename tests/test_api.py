@@ -332,6 +332,309 @@ class PumpModeWriteContractTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(maximum_active_writes, 1)
 
 
+class ScheduleWriteContractTest(unittest.IsolatedAsyncioTestCase):
+    FIELDS = const.WUI_SCHEDULE_FIELDS[2]
+    OPERATION_KEY = FIELDS[const.SCHEDULE_FIELD_OPERATION][0]
+    WEEKDAYS_KEY = FIELDS[const.SCHEDULE_FIELD_WEEKDAYS][0]
+    START_KEY = FIELDS[const.SCHEDULE_FIELD_START][0]
+    END_KEY = FIELDS[const.SCHEDULE_FIELD_END][0]
+
+    def _schedule_api(self) -> object:
+        return api_module.BayrolApi(
+            object(),
+            "pool.local",
+            502,
+            1,
+            username="local-user",
+            password="local-password",
+            schedule_control_enabled=True,
+            pump_access_code="test-code",
+        )
+
+    def _device(self, api: object, state: dict[str, str]) -> list[dict]:
+        """Wire the API to an in-memory device and record every write."""
+        writes: list[dict] = []
+
+        async def get_locked(keys):
+            return {key: state[key] for key in keys}
+
+        async def post(payload):
+            writes.append(payload)
+            state.update(payload["set"])
+            return {"status": {"code": 0}}
+
+        api._async_wui_get_locked = AsyncMock(side_effect=get_locked)
+        api._async_ensure_pump_access_locked = AsyncMock()
+        api._async_wui_command_page = AsyncMock(return_value="")
+        api._async_wui_post = AsyncMock(side_effect=post)
+        return writes
+
+    def _off_state(self) -> dict[str, str]:
+        return {
+            self.OPERATION_KEY: "2",
+            self.WEEKDAYS_KEY: "0",
+            self.START_KEY: "08:00:00",
+            self.END_KEY: "08:00:00",
+        }
+
+    def test_field_table_matches_the_device_numbering(self) -> None:
+        self.assertEqual(
+            const.WUI_SCHEDULE_FIELDS[1],
+            {
+                "operation": ("35.5184.value", "26.5184.0"),
+                "weekdays": ("36.5203.value", "26.5203.0"),
+                "start": ("40.8533.value", "27.8533.0"),
+                "end": ("40.8536.value", "27.8536.0"),
+            },
+        )
+        # The time fields are numbered in two blocks of three.
+        self.assertEqual(
+            const.WUI_SCHEDULE_FIELDS[4]["start"],
+            ("40.8539.value", "27.8539.0"),
+        )
+        self.assertEqual(
+            const.WUI_SCHEDULE_FIELDS[6]["end"],
+            ("40.8544.value", "27.8544.0"),
+        )
+        self.assertEqual(len(const.WUI_SCHEDULE_DETAIL_KEYS), 24)
+
+    def test_normalizes_and_rejects_times(self) -> None:
+        self.assertEqual(
+            api_module.normalize_schedule_time("06:30"), "06:30:00"
+        )
+        self.assertEqual(
+            api_module.normalize_schedule_time("23:59:59"), "23:59:59"
+        )
+        for value in ("24:00", "7:00", "12:60", "12:00:60", "", "noon"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    api_module.normalize_schedule_time(value)
+
+    async def test_requires_explicit_schedule_opt_in(self) -> None:
+        api = api_module.BayrolApi(
+            object(),
+            "pool.local",
+            502,
+            1,
+            pump_control_enabled=True,
+            pump_access_code="test-code",
+        )
+        with self.assertRaisesRegex(
+            api_module.BayrolWriteError, "disabled"
+        ):
+            await api.async_set_schedule_interval(
+                1,
+                weekdays_mask=127,
+                start="00:00",
+                end="10:00",
+                operation="eco",
+            )
+
+    async def test_rejects_invalid_requests_before_network_access(
+        self,
+    ) -> None:
+        valid = {
+            "weekdays_mask": 127,
+            "start": "00:00",
+            "end": "10:00",
+            "operation": "eco",
+        }
+        for index, override in (
+            (0, {}),
+            (7, {}),
+            (1, {"weekdays_mask": 128}),
+            (1, {"weekdays_mask": -1}),
+            (1, {"weekdays_mask": True}),
+            (1, {"start": "25:00"}),
+            (1, {"end": "10:61"}),
+            (1, {"operation": "auto"}),
+        ):
+            with self.subTest(index=index, override=override):
+                api = self._schedule_api()
+                api._async_wui_post = AsyncMock()
+                api._async_wui_get_locked = AsyncMock()
+                with self.assertRaises(ValueError):
+                    await api.async_set_schedule_interval(
+                        index, **{**valid, **override}
+                    )
+                api._async_wui_post.assert_not_awaited()
+                api._async_wui_get_locked.assert_not_awaited()
+
+    async def test_schedule_set_is_refused_unless_armed(self) -> None:
+        api = self._schedule_api()
+        api._wui_sid = "test-session"
+        api._pump_access_granted = True
+        with self.assertRaisesRegex(ValueError, "allowlist"):
+            await api._async_wui_post(
+                {"set": {self.START_KEY: "06:00:00"}}
+            )
+        api._schedule_write_armed = (self.START_KEY, "06:00:00")
+        for payload in (
+            {"set": {self.START_KEY: "07:00:00"}},
+            {"set": {self.END_KEY: "06:00:00"}},
+            {"set": {"34.3001.value": "7.4"}},
+            {"set": {self.START_KEY: "06:00:00", self.END_KEY: "07:00:00"}},
+        ):
+            with self.subTest(payload=payload):
+                with self.assertRaisesRegex(ValueError, "allowlist"):
+                    await api._async_wui_post(payload)
+
+    async def test_editor_pages_need_the_schedule_opt_in(self) -> None:
+        api = api_module.BayrolApi(
+            object(),
+            "pool.local",
+            502,
+            1,
+            pump_control_enabled=True,
+            pump_access_code="test-code",
+        )
+        api._wui_sid = "test-session"
+        with self.assertRaisesRegex(ValueError, "allowlist"):
+            await api._async_wui_command_page("27.8533.0")
+
+    async def test_activates_interval_with_weekdays_written_last(
+        self,
+    ) -> None:
+        api = self._schedule_api()
+        state = self._off_state()
+        writes = self._device(api, state)
+
+        confirmed = await api.async_set_schedule_interval(
+            2,
+            weekdays_mask=127,
+            start="10:00",
+            end="14:00",
+            operation="normal",
+        )
+
+        # The operation already matches and is therefore not written.
+        self.assertEqual(
+            writes,
+            [
+                {"set": {self.START_KEY: "10:00:00"}},
+                {"set": {self.END_KEY: "14:00:00"}},
+                {"set": {self.WEEKDAYS_KEY: "127"}},
+            ],
+        )
+        self.assertEqual(
+            [call.args[0] for call in api._async_wui_command_page.await_args_list],
+            ["27.8534.0", "27.8537.0", "26.5204.0"],
+        )
+        self.assertEqual(
+            confirmed,
+            {
+                "operation": "2",
+                "start": "10:00:00",
+                "end": "14:00:00",
+                "weekdays": "127",
+            },
+        )
+        self.assertIsNone(api._schedule_write_armed)
+
+    async def test_switching_off_writes_weekdays_first(self) -> None:
+        api = self._schedule_api()
+        state = {
+            self.OPERATION_KEY: "4",
+            self.WEEKDAYS_KEY: "127",
+            self.START_KEY: "02:00:00",
+            self.END_KEY: "23:00:00",
+        }
+        writes = self._device(api, state)
+
+        await api.async_set_schedule_interval(
+            2,
+            weekdays_mask=0,
+            start="08:00",
+            end="08:00",
+            operation="normal",
+        )
+
+        self.assertEqual(writes[0], {"set": {self.WEEKDAYS_KEY: "0"}})
+        self.assertEqual(len(writes), 4)
+
+    async def test_unchanged_interval_writes_nothing(self) -> None:
+        api = self._schedule_api()
+        writes = self._device(api, self._off_state())
+
+        await api.async_set_schedule_interval(
+            2,
+            weekdays_mask=0,
+            start="08:00",
+            end="08:00",
+            operation="normal",
+        )
+
+        self.assertEqual(writes, [])
+        api._async_wui_command_page.assert_not_awaited()
+
+    async def test_stops_without_retry_when_readback_mismatches(
+        self,
+    ) -> None:
+        api = self._schedule_api()
+        state = self._off_state()
+
+        async def get_locked(keys):
+            return {key: state[key] for key in keys}
+
+        api._async_wui_get_locked = AsyncMock(side_effect=get_locked)
+        api._async_ensure_pump_access_locked = AsyncMock()
+        api._async_wui_command_page = AsyncMock(return_value="")
+        # The device acknowledges but does not apply the value.
+        api._async_wui_post = AsyncMock(return_value={"status": {"code": 0}})
+
+        original_sleep = api_module.asyncio.sleep
+        api_module.asyncio.sleep = AsyncMock()
+        try:
+            with self.assertRaises(
+                api_module.BayrolWriteVerificationError
+            ):
+                await api.async_set_schedule_interval(
+                    2,
+                    weekdays_mask=127,
+                    start="10:00",
+                    end="14:00",
+                    operation="normal",
+                )
+        finally:
+            api_module.asyncio.sleep = original_sleep
+
+        # Only the first differing field was attempted, exactly once.
+        api._async_wui_post.assert_awaited_once_with(
+            {"set": {self.START_KEY: "10:00:00"}}
+        )
+
+    async def test_lost_write_response_is_confirmed_without_retry(
+        self,
+    ) -> None:
+        api = self._schedule_api()
+        state = self._off_state()
+        state[self.END_KEY] = "14:00:00"
+        state[self.WEEKDAYS_KEY] = "127"
+
+        async def get_locked(keys):
+            return {key: state[key] for key in keys}
+
+        async def post(payload):
+            state.update(payload["set"])
+            raise api_module.BayrolConnectionError("timeout")
+
+        api._async_wui_get_locked = AsyncMock(side_effect=get_locked)
+        api._async_ensure_pump_access_locked = AsyncMock()
+        api._async_wui_command_page = AsyncMock(return_value="")
+        api._async_wui_post = AsyncMock(side_effect=post)
+
+        confirmed = await api.async_set_schedule_interval(
+            2,
+            weekdays_mask=127,
+            start="10:00",
+            end="14:00",
+            operation="normal",
+        )
+
+        self.assertEqual(confirmed["start"], "10:00:00")
+        api._async_wui_post.assert_awaited_once()
+
+
 class BackwashStartWriteContractTest(unittest.IsolatedAsyncioTestCase):
     def _control_api(self) -> object:
         api = api_module.BayrolApi(
