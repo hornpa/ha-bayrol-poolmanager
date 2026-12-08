@@ -114,6 +114,13 @@ WUI_SCHEDULE_OPERATION_VALUES: Final = {
 # Bit 0 is Monday, bit 6 is Sunday. A mask of 0 switches the interval off.
 SCHEDULE_WEEKDAYS: Final = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 SCHEDULE_READBACK_ATTEMPTS: Final = 3
+SCHEDULE_SESSION_ATTEMPTS: Final = 3
+# Opening a session on the embedded web server regularly takes longer than
+# the polling timeout, so the schedule action waits more patiently.
+SCHEDULE_WUI_TIMEOUT_SECONDS: Final = 20.0
+# After a dropped request the embedded web server refuses new connections
+# for a few seconds.
+SCHEDULE_SESSION_RETRY_DELAY_SECONDS: Final = 5.0
 WUI_READ_KEYS: Final = (
     WUI_PUMP_MODE_KEY,
     WUI_BACKWASH_MODE_KEY,

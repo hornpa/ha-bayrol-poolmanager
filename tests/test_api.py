@@ -355,15 +355,18 @@ class ScheduleWriteContractTest(unittest.IsolatedAsyncioTestCase):
         """Wire the API to an in-memory device and record every write."""
         writes: list[dict] = []
 
-        async def get_locked(keys):
-            return {key: state.get(key, "8") for key in keys}
+        async def read_details(keys):
+            return {key: state[key] for key in keys}
 
         async def post(payload):
             writes.append(payload)
             state.update(payload["set"])
             return {"status": {"code": 0}}
 
-        api._async_wui_get_locked = AsyncMock(side_effect=get_locked)
+        api._async_open_schedule_session_locked = AsyncMock()
+        api._async_wui_read_details_locked = AsyncMock(
+            side_effect=read_details
+        )
         api._async_ensure_pump_access_locked = AsyncMock()
         api._async_wui_command_page = AsyncMock(return_value="")
         api._async_wui_post = AsyncMock(side_effect=post)
@@ -452,13 +455,95 @@ class ScheduleWriteContractTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(index=index, override=override):
                 api = self._schedule_api()
                 api._async_wui_post = AsyncMock()
-                api._async_wui_get_locked = AsyncMock()
+                api._async_open_schedule_session_locked = AsyncMock()
                 with self.assertRaises(ValueError):
                     await api.async_set_schedule_interval(
                         index, **{**valid, **override}
                     )
                 api._async_wui_post.assert_not_awaited()
-                api._async_wui_get_locked.assert_not_awaited()
+                api._async_open_schedule_session_locked.assert_not_awaited()
+
+    async def test_detail_read_reloads_the_page_and_never_logs_in(
+        self,
+    ) -> None:
+        api = self._schedule_api()
+        api._wui_sid = "test-session"
+        api._pump_access_granted = True
+        api._async_wui_login = AsyncMock()
+        api._async_wui_command_page = AsyncMock(
+            return_value=f'<span id="{const.WUI_PUMP_MODE_KEY}">'
+        )
+        # The device omits a value it has already reported on this page.
+        api._async_wui_post = AsyncMock(
+            return_value={"data": {self.START_KEY: "08:00:00"}}
+        )
+
+        with self.assertRaises(api_module.BayrolProtocolError):
+            await api._async_wui_read_details_locked(
+                (self.START_KEY, self.END_KEY)
+            )
+        self.assertEqual(
+            await api._async_wui_read_details_locked((self.START_KEY,)),
+            {self.START_KEY: "08:00:00"},
+        )
+
+        api._async_wui_login.assert_not_awaited()
+        self.assertEqual(api._wui_sid, "test-session")
+        self.assertEqual(api._async_wui_command_page.await_count, 2)
+        api._async_wui_command_page.assert_awaited_with(
+            const.WUI_PUMP_PAGE_COMMAND
+        )
+        with self.assertRaisesRegex(ValueError, "allowlist"):
+            await api._async_wui_read_details_locked(
+                (const.WUI_PUMP_MODE_KEY,)
+            )
+
+    async def test_session_open_retries_transport_errors_then_unlocks(
+        self,
+    ) -> None:
+        api = self._schedule_api()
+        logins = 0
+
+        async def login():
+            nonlocal logins
+            logins += 1
+            if logins == 1:
+                raise api_module.BayrolConnectionError("timeout")
+            api._wui_sid = "test-session"
+
+        async def unlock():
+            api._pump_access_granted = True
+
+        api._async_wui_login = AsyncMock(side_effect=login)
+        api._async_ensure_pump_access_once_locked = AsyncMock(
+            side_effect=unlock
+        )
+        original_sleep = api_module.asyncio.sleep
+        api_module.asyncio.sleep = AsyncMock()
+        try:
+            await api._async_open_schedule_session_locked()
+        finally:
+            api_module.asyncio.sleep = original_sleep
+
+        self.assertEqual(logins, 2)
+        self.assertTrue(api._pump_access_granted)
+
+    async def test_session_open_gives_up_after_bounded_attempts(self) -> None:
+        api = self._schedule_api()
+        api._async_wui_login = AsyncMock(
+            side_effect=api_module.BayrolConnectionError("timeout")
+        )
+        original_sleep = api_module.asyncio.sleep
+        api_module.asyncio.sleep = AsyncMock()
+        try:
+            with self.assertRaises(api_module.BayrolConnectionError):
+                await api._async_open_schedule_session_locked()
+        finally:
+            api_module.asyncio.sleep = original_sleep
+        self.assertEqual(
+            api._async_wui_login.await_count,
+            const.SCHEDULE_SESSION_ATTEMPTS,
+        )
 
     async def test_schedule_set_is_refused_unless_armed(self) -> None:
         api = self._schedule_api()
@@ -613,10 +698,9 @@ class ScheduleWriteContractTest(unittest.IsolatedAsyncioTestCase):
             operation="normal",
         )
 
-        # Once before the first detail read, then once per written field.
+        api._async_open_schedule_session_locked.assert_awaited_once()
         self.assertEqual(
-            api._async_ensure_pump_access_locked.await_count,
-            len(writes) + 1,
+            api._async_ensure_pump_access_locked.await_count, len(writes)
         )
 
     async def test_unchanged_interval_writes_nothing(self) -> None:
@@ -640,10 +724,13 @@ class ScheduleWriteContractTest(unittest.IsolatedAsyncioTestCase):
         api = self._schedule_api()
         state = self._off_state()
 
-        async def get_locked(keys):
-            return {key: state.get(key, "8") for key in keys}
+        async def read_details(keys):
+            return {key: state[key] for key in keys}
 
-        api._async_wui_get_locked = AsyncMock(side_effect=get_locked)
+        api._async_open_schedule_session_locked = AsyncMock()
+        api._async_wui_read_details_locked = AsyncMock(
+            side_effect=read_details
+        )
         api._async_ensure_pump_access_locked = AsyncMock()
         api._async_wui_command_page = AsyncMock(return_value="")
         # The device acknowledges but does not apply the value.
@@ -677,14 +764,17 @@ class ScheduleWriteContractTest(unittest.IsolatedAsyncioTestCase):
         state = self._off_state()
         state[self.END_KEY] = "14:00:00"
 
-        async def get_locked(keys):
-            return {key: state.get(key, "8") for key in keys}
+        async def read_details(keys):
+            return {key: state[key] for key in keys}
 
         async def post(payload):
             state.update(payload["set"])
             raise api_module.BayrolConnectionError("timeout")
 
-        api._async_wui_get_locked = AsyncMock(side_effect=get_locked)
+        api._async_open_schedule_session_locked = AsyncMock()
+        api._async_wui_read_details_locked = AsyncMock(
+            side_effect=read_details
+        )
         api._async_ensure_pump_access_locked = AsyncMock()
         api._async_wui_command_page = AsyncMock(return_value="")
         api._async_wui_post = AsyncMock(side_effect=post)

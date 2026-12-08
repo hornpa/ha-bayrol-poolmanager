@@ -2,6 +2,17 @@
 
 Alle wichtigen Änderungen dieses Projekts werden in dieser Datei dokumentiert.
 
+## 0.7.1 – 2026-12-08
+
+### Behoben
+
+- Die Aktion `set_filter_schedule` scheiterte häufig mit „nicht bestätigt":
+  Der PoolManager meldet einen Wert je Seite nur einmal und danach nur bei
+  Änderung. Die Intervallfelder werden jetzt nach erneutem Laden der
+  Pumpenseite gelesen, ohne neue Anmeldung.
+- Der Sitzungsaufbau vor dem Schreiben verträgt Aussetzer des eingebauten
+  Webservers (mehrere Anläufe, solange noch nichts geschrieben wurde).
+
 ## 0.7.0 – 2026-12-08
 
 ### Neu

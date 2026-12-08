@@ -24,6 +24,9 @@ from .const import (
     SCHEDULE_FIELD_START,
     SCHEDULE_FIELD_WEEKDAYS,
     SCHEDULE_READBACK_ATTEMPTS,
+    SCHEDULE_SESSION_ATTEMPTS,
+    SCHEDULE_SESSION_RETRY_DELAY_SECONDS,
+    SCHEDULE_WUI_TIMEOUT_SECONDS,
     WUI_BACKWASH_MODE_KEY,
     WUI_BACKWASH_MODES,
     WUI_BACKWASH_PAGE_COMMAND,
@@ -446,50 +449,54 @@ class BayrolApi:
         weekdays_key = fields[SCHEDULE_FIELD_WEEKDAYS][0]
 
         async with self._wui_lock:
-            # Confirm a valid user session, then unlock the pump pages: the
-            # interval detail fields are only readable behind that access.
-            await self._async_wui_get_locked((WUI_PUMP_MODE_KEY,))
-            await self._async_ensure_pump_access_locked()
-            current = await self._async_wui_get_locked(keys)
-            # An interval is only reprogrammed while it is switched off: the
-            # weekdays are cleared first and the requested days written
-            # last, so a half-written interval is never active.
-            steps: list[tuple[str, str]] = []
-            detail_changes = [
-                name
-                for name in order[:3]
-                if current[fields[name][0]] != desired[name]
-            ]
-            assumed_weekdays = current[weekdays_key]
-            if detail_changes and assumed_weekdays != "0":
-                steps.append((SCHEDULE_FIELD_WEEKDAYS, "0"))
-                assumed_weekdays = "0"
-            steps.extend((name, desired[name]) for name in detail_changes)
-            if assumed_weekdays != desired[SCHEDULE_FIELD_WEEKDAYS]:
-                steps.append(
-                    (SCHEDULE_FIELD_WEEKDAYS, desired[SCHEDULE_FIELD_WEEKDAYS])
-                )
-            for name, wanted in steps:
-                value_key, editor_command = fields[name]
-                # A read-back may have renewed the session, which drops the
-                # pump-page access; this is a no-op while it is still held.
-                await self._async_ensure_pump_access_locked()
-                # Mirror the local web interface: open the editor page of
-                # the field first, then send its single value.
-                await self._async_wui_command_page(editor_command)
-                write_error: Exception | None = None
-                self._schedule_write_armed = (value_key, wanted)
-                try:
-                    await self._async_wui_post({"set": {value_key: wanted}})
-                except (BayrolConnectionError, BayrolProtocolError) as err:
-                    # Never repeat the write; confirm by read-back only.
-                    write_error = err
-                finally:
-                    self._schedule_write_armed = None
-                await self._async_confirm_schedule_field_locked(
-                    value_key, wanted, write_error
-                )
-            confirmed = await self._async_wui_get_locked(keys)
+            polling_timeout = self.timeout
+            self.timeout = max(polling_timeout, SCHEDULE_WUI_TIMEOUT_SECONDS)
+            try:
+                # Unlock the pump pages first: the interval detail fields are
+                # only readable behind that access.
+                await self._async_open_schedule_session_locked()
+                current = await self._async_wui_read_details_locked(keys)
+                # An interval is only reprogrammed while it is switched off: the
+                # weekdays are cleared first and the requested days written
+                # last, so a half-written interval is never active.
+                steps: list[tuple[str, str]] = []
+                detail_changes = [
+                    name
+                    for name in order[:3]
+                    if current[fields[name][0]] != desired[name]
+                ]
+                assumed_weekdays = current[weekdays_key]
+                if detail_changes and assumed_weekdays != "0":
+                    steps.append((SCHEDULE_FIELD_WEEKDAYS, "0"))
+                    assumed_weekdays = "0"
+                steps.extend((name, desired[name]) for name in detail_changes)
+                if assumed_weekdays != desired[SCHEDULE_FIELD_WEEKDAYS]:
+                    steps.append(
+                        (SCHEDULE_FIELD_WEEKDAYS, desired[SCHEDULE_FIELD_WEEKDAYS])
+                    )
+                for name, wanted in steps:
+                    value_key, editor_command = fields[name]
+                    # A read-back may have renewed the session, which drops the
+                    # pump-page access; this is a no-op while it is still held.
+                    await self._async_ensure_pump_access_locked()
+                    # Mirror the local web interface: open the editor page of
+                    # the field first, then send its single value.
+                    await self._async_wui_command_page(editor_command)
+                    write_error: Exception | None = None
+                    self._schedule_write_armed = (value_key, wanted)
+                    try:
+                        await self._async_wui_post({"set": {value_key: wanted}})
+                    except (BayrolConnectionError, BayrolProtocolError) as err:
+                        # Never repeat the write; confirm by read-back only.
+                        write_error = err
+                    finally:
+                        self._schedule_write_armed = None
+                    await self._async_confirm_schedule_field_locked(
+                        value_key, wanted, write_error
+                    )
+                confirmed = await self._async_wui_read_details_locked(keys)
+            finally:
+                self.timeout = polling_timeout
         if any(
             confirmed[fields[name][0]] != desired[name] for name in order
         ):
@@ -497,6 +504,61 @@ class BayrolApi:
                 "Filter-schedule read-back did not match"
             )
         return {name: confirmed[fields[name][0]] for name in order}
+
+    async def _async_open_schedule_session_locked(self) -> None:
+        """Reach an authenticated session with pump-page access.
+
+        Nothing is written to the device configuration here, so transport
+        errors of the slow embedded web server are retried.
+        """
+        last_error: Exception | None = None
+        for attempt in range(SCHEDULE_SESSION_ATTEMPTS):
+            if attempt:
+                await asyncio.sleep(SCHEDULE_SESSION_RETRY_DELAY_SECONDS)
+            try:
+                if self._wui_sid is None:
+                    await self._async_wui_login()
+                # The page itself tells whether the session is still valid,
+                # so the access flag is re-derived instead of trusted.
+                self._pump_access_granted = False
+                await self._async_ensure_pump_access_once_locked()
+                return
+            except (
+                BayrolAuthenticationError,
+                BayrolConnectionError,
+                BayrolProtocolError,
+            ) as err:
+                last_error = err
+                self._wui_sid = None
+                self._pump_access_granted = False
+        raise BayrolConnectionError(
+            "Cannot reach the pump pages of the local WUI"
+        ) from last_error
+
+    async def _async_wui_read_details_locked(
+        self, keys: tuple[str, ...]
+    ) -> dict[str, str]:
+        """Read interval detail fields completely, without a new login.
+
+        Within one page the device reports a value only once and afterwards
+        only when it changes. Loading a page resets that, so the pump page is
+        reopened before every read; this also proves that the pump-page
+        access is still held. A new login would drop that access, so an
+        incomplete answer is an error here and never triggers one.
+        """
+        if not set(keys).issubset(WUI_SCHEDULE_DETAIL_KEYS):
+            raise ValueError("Refusing a WUI key outside the read allowlist")
+        page = await self._async_wui_command_page(WUI_PUMP_PAGE_COMMAND)
+        if WUI_PUMP_MODE_KEY not in page:
+            self._pump_access_granted = False
+            await self._async_ensure_pump_access_locked()
+        response = await self._async_wui_post({"get": list(keys)})
+        data = response.get("data")
+        if not isinstance(data, dict) or not all(key in data for key in keys):
+            raise BayrolProtocolError(
+                "WUI did not return all requested schedule fields"
+            )
+        return {key: str(data[key]) for key in keys}
 
     async def _async_confirm_schedule_field_locked(
         self,
@@ -511,7 +573,9 @@ class BayrolApi:
             if attempt:
                 await asyncio.sleep(WUI_TRANSPORT_RETRY_DELAY_SECONDS)
             try:
-                readback = await self._async_wui_get_locked((value_key,))
+                readback = await self._async_wui_read_details_locked(
+                    (value_key,)
+                )
             except (
                 BayrolAuthenticationError,
                 BayrolConnectionError,
