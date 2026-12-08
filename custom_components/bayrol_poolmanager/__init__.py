@@ -161,7 +161,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             BayrolWriteError,
         ) as err:
             raise HomeAssistantError(
-                "The PoolManager did not confirm the requested schedule"
+                "The PoolManager did not confirm the requested schedule "
+                f"({type(err).__name__}: {err})"
             ) from err
         return {"interval": call.data[ATTR_INTERVAL], **confirmed}
 
@@ -173,16 +174,19 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             )
         try:
             raw = await coordinator.async_get_backwash_schedule()
+            return _backwash_schedule_response(raw)
         except (
             BayrolAuthenticationError,
             BayrolConnectionError,
             BayrolProtocolError,
             BayrolWriteError,
+            KeyError,
+            ValueError,
         ) as err:
             raise HomeAssistantError(
-                "The PoolManager did not return the backwash schedule"
+                "The PoolManager did not return the backwash schedule "
+                f"({type(err).__name__}: {err})"
             ) from err
-        return _backwash_schedule_response(raw)
 
     async def async_set_backwash_schedule(call: ServiceCall) -> ServiceResponse:
         coordinator = _coordinator_for_call(hass, call)
@@ -209,9 +213,16 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             BayrolWriteError,
         ) as err:
             raise HomeAssistantError(
-                "The PoolManager did not confirm the backwash schedule"
+                "The PoolManager did not confirm the backwash schedule "
+                f"({type(err).__name__}: {err})"
             ) from err
-        return _backwash_schedule_response(raw)
+        try:
+            return _backwash_schedule_response(raw)
+        except (KeyError, ValueError) as err:
+            raise HomeAssistantError(
+                "The backwash schedule was written but its read-back could "
+                "not be interpreted"
+            ) from err
 
     hass.services.async_register(
         DOMAIN,
@@ -283,4 +294,3 @@ async def async_unload_entry(
         coordinator: BayrolCoordinator = entry.runtime_data
         await coordinator.async_save_history()
     return unloaded
-    DEFAULT_BACKWASH_CONTROL_ENABLED,

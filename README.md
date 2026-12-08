@@ -29,6 +29,19 @@ PoolManagers. Ein Zugang zur BAYROL-Cloud ist nicht erforderlich.
 Die Integration verändert keine Chemie-Sollwerte, Dosierparameter,
 Kalibrierwerte, Rückspüldauer oder das Rückspülprogramm.
 
+## Grenzen
+
+- Die Bediensprache des PoolManagers muss **Deutsch** sein. Pumpenbetrieb und
+  Zeitintervalle werden aus den Texten der Weboberfläche gelesen; bei anderer
+  Sprache bleiben diese Werte „unbekannt".
+- Aktive Zeitintervalle müssen innerhalb eines Tages liegen (Ende nach
+  Beginn). Intervalle über Mitternacht setzt die Integration nicht.
+- Der eingebaute Webserver ist langsam. Eine Aktion kann beim ersten Aufruf
+  bis zu einer Minute dauern; währenddessen behalten Pumpen- und
+  Zeitschaltuhr-Anzeige ihren letzten Stand.
+- Fallen Alarm- oder Weboberflächen-Abruf dreimal in Folge aus, zeigen die
+  davon abhängigen Entitäten „unbekannt" statt des letzten Standes.
+
 ## Voraussetzungen
 
 - Home Assistant 2026.7.3 oder neuer
@@ -141,7 +154,8 @@ Aktionen frei:
 
 - `bayrol_poolmanager.get_backwash_schedule` liest Zyklus, Wochentage und
   Startzeit der automatischen Rückspülung sowie das Datum der letzten und der
-  nächsten Rückspülung. Sie ändert nichts.
+  nächsten Rückspülung. Sie ändert nichts und liefert ihr Ergebnis nur als
+  Antwort (`response_variable` in Skripten und Automationen).
 - `bayrol_poolmanager.set_backwash_schedule` setzt diese drei Werte:
 
 ```yaml

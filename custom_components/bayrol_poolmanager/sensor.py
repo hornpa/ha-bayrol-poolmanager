@@ -44,7 +44,9 @@ SENSORS: tuple[BayrolSensorDescription, ...] = (
     BayrolSensorDescription(
         key="ph",
         translation_key="ph",
-        native_unit_of_measurement="pH",
+        # Home Assistant's pH device class is unitless; a "pH" unit would
+        # break long-term statistics.
+        device_class=SensorDeviceClass.PH,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
         flow_dependent=True,
@@ -86,19 +88,23 @@ SENSORS: tuple[BayrolSensorDescription, ...] = (
     BayrolSensorDescription(
         key="ph_setpoint",
         translation_key="ph_setpoint",
-        native_unit_of_measurement="pH",
+        device_class=SensorDeviceClass.PH,
+        state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
     ),
     BayrolSensorDescription(
         key="chlorine_setpoint",
         translation_key="chlorine_setpoint",
         native_unit_of_measurement="mg/L",
+        state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
     ),
     BayrolSensorDescription(
         key="redox_setpoint",
         translation_key="redox_setpoint",
+        device_class=SensorDeviceClass.VOLTAGE,
         native_unit_of_measurement=UnitOfElectricPotential.MILLIVOLT,
+        state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
         requires_redox=True,
     ),
@@ -106,6 +112,7 @@ SENSORS: tuple[BayrolSensorDescription, ...] = (
         key="ph_minus_canister_l",
         translation_key="ph_minus_canister",
         native_unit_of_measurement=UnitOfVolume.LITERS,
+        state_class=SensorStateClass.MEASUREMENT,
         source="canister",
         suggested_display_precision=1,
     ),
@@ -113,6 +120,7 @@ SENSORS: tuple[BayrolSensorDescription, ...] = (
         key="chlorine_canister_l",
         translation_key="chlorine_canister",
         native_unit_of_measurement=UnitOfVolume.LITERS,
+        state_class=SensorStateClass.MEASUREMENT,
         source="canister",
         suggested_display_precision=1,
     ),
@@ -162,7 +170,9 @@ SENSORS: tuple[BayrolSensorDescription, ...] = (
         translation_key="pump_runtime_today",
         device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.HOURS,
-        state_class=SensorStateClass.TOTAL,
+        # Resets at local midnight; TOTAL_INCREASING treats the drop as a
+        # new cycle instead of a negative step.
+        state_class=SensorStateClass.TOTAL_INCREASING,
         suggested_display_precision=2,
         source="pump_runtime_today",
     ),

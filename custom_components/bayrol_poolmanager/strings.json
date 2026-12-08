@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Connect to a local PoolManager",
-        "description": "This version only reads local Modbus, XML, and allowlisted WUI data. It cannot control the PoolManager.",
+        "description": "Connects locally via Modbus TCP and the PoolManager's own web interface. All write functions (pump mode, backwash start, timers) are disabled until you enable them in the options.",
         "data": {
           "host": "Host",
           "port": "Modbus port",
@@ -26,7 +26,7 @@
   "options": {
     "step": {
       "init": {
-        "title": "PoolManager read options",
+        "title": "PoolManager options",
         "description": "Polling and capabilities remain local. All write scopes are disabled by default and separately enabled. Backwash control only starts the complete program configured on the device; it cannot stop or change it.",
         "data": {
           "redox_enabled": "Redox probe installed",

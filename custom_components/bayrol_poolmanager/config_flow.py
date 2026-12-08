@@ -176,6 +176,12 @@ class BayrolOptionsFlow(config_entries.OptionsFlowWithReload):
                     self.hass.config_entries.async_update_entry(
                         self.config_entry, data=new_data
                     )
+                    if new_options == dict(self.config_entry.options):
+                        # Unchanged options trigger no reload, but the API
+                        # object still holds the previous access code.
+                        self.hass.config_entries.async_schedule_reload(
+                            self.config_entry.entry_id
+                        )
                 return self.async_create_entry(
                     title="", data=new_options
                 )
@@ -267,4 +273,3 @@ class BayrolOptionsFlow(config_entries.OptionsFlowWithReload):
         return self.async_show_form(
             step_id="init", data_schema=schema, errors=errors
         )
-    DEFAULT_BACKWASH_CONTROL_ENABLED,

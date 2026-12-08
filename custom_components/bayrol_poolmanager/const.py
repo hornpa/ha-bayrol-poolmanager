@@ -55,6 +55,14 @@ WUI_TRANSPORT_RETRY_DELAY_SECONDS: Final = 1.5
 PUMP_READBACK_ATTEMPTS: Final = 3
 # A WUI session is reused across polls and renewed after this time.
 WUI_SESSION_MAX_AGE_SECONDS: Final = 900.0
+# The device clock (HH:MM) is requested with every read. It changes every
+# minute, so an answer without it after this time is not a trustworthy
+# "nothing changed" and the session is renewed.
+WUI_CLOCK_KEY: Final = "40.0.now"
+WUI_CLOCK_STALE_SECONDS: Final = 70.0
+# Polls without usable alarm or WUI data after which the last known state is
+# no longer shown as current.
+STALE_AUXILIARY_POLLS: Final = 3
 WUI_SCHEDULE_KEYS: Final = tuple(
     f"1.{address}.value" for address in range(1257, 1263)
 )

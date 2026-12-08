@@ -17,9 +17,11 @@ from .const import (
     CONF_BACKWASH_CONTROL_ENABLED,
     CONF_PUMP_ACCESS_CODE,
     CONF_PUMP_CONTROL_ENABLED,
+    CONF_SCHEDULE_CONTROL_ENABLED,
     CONF_UNIT_ID,
     DEFAULT_BACKWASH_CONTROL_ENABLED,
     DEFAULT_PUMP_CONTROL_ENABLED,
+    DEFAULT_SCHEDULE_CONTROL_ENABLED,
 )
 from .coordinator import BayrolCoordinator
 
@@ -35,14 +37,20 @@ async def async_get_config_entry_diagnostics(
         CONF_BACKWASH_CONTROL_ENABLED,
         DEFAULT_BACKWASH_CONTROL_ENABLED,
     )
+    schedule_control_enabled = entry.options.get(
+        CONF_SCHEDULE_CONTROL_ENABLED, DEFAULT_SCHEDULE_CONTROL_ENABLED
+    )
     write_scope = []
+    if schedule_control_enabled:
+        write_scope.append("filter_and_backwash_timers")
     if control_enabled:
         write_scope.append("filter_pump_mode")
     if backwash_control_enabled:
         write_scope.append("backwash_start")
     result: dict[str, Any] = {
         "config": {
-            CONF_HOST: entry.data[CONF_HOST],
+            # The address is local network detail and not needed for support.
+            CONF_HOST: "**REDACTED**",
             CONF_PORT: entry.data[CONF_PORT],
             CONF_UNIT_ID: entry.data[CONF_UNIT_ID],
             "username_configured": bool(entry.data.get(CONF_USERNAME)),
@@ -51,7 +59,11 @@ async def async_get_config_entry_diagnostics(
                 entry.data.get(CONF_PUMP_ACCESS_CODE)
             ),
             "options": dict(entry.options),
-            "read_only": not (control_enabled or backwash_control_enabled),
+            "read_only": not (
+                control_enabled
+                or backwash_control_enabled
+                or schedule_control_enabled
+            ),
             "write_scope": write_scope,
         },
     }
@@ -119,4 +131,3 @@ async def async_get_config_entry_diagnostics(
         }
     )
     return result
-    DEFAULT_BACKWASH_CONTROL_ENABLED,

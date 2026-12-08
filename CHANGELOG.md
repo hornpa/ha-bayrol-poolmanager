@@ -2,6 +2,43 @@
 
 Alle wichtigen Änderungen dieses Projekts werden in dieser Datei dokumentiert.
 
+## 0.8.1 – 2026-12-08
+
+Ergebnis einer Qualitätsprüfung der Schreibpfade, der Sitzungsverwaltung und
+der Home-Assistant-Schicht.
+
+### Behoben
+
+- Eine still abgelaufene Sitzung der Weboberfläche wird erkannt: Mit jedem
+  Abruf wird die Geräteuhr gelesen; bleibt sie nach einer Minute aus, wird
+  die Sitzung erneuert, statt alte Werte weiterzuzeigen.
+- Fallen Alarm- oder Weboberflächen-Abruf dreimal in Folge aus, werden
+  Durchfluss, Einzelalarme, Pumpenstatus und Zeitschaltuhr „unbekannt" statt
+  auf dem letzten Stand stehen zu bleiben.
+- pH-Wert und pH-Sollwert nutzen die einheitenlose pH-Geräteklasse; Kanister
+  und Sollwerte sind für die Langzeitstatistik gekennzeichnet; die
+  Pumpenlaufzeit zählt den täglichen Neubeginn korrekt.
+- Pumpenlaufzeit und Rückspüldauer rechnen lange Lücken ohne Beobachtung
+  (Neustart, Ausfall) nicht mehr als Laufzeit an.
+- Rückspülstart: Eine Pumpe, die schon vorher mit erhöhter Leistung lief,
+  gilt nicht mehr als Bestätigung des Starts.
+- Bricht das Umprogrammieren eines aktiven Zeitintervalls ab, sagt die
+  Fehlermeldung, dass das Intervall ausgeschaltet zurückbleibt. Fehlertexte
+  der Aktionen nennen die Ursache.
+- Zeitschaltuhr-Aktionen verlängern nur noch die Wartezeit der Weboberfläche,
+  nicht die von Modbus- und Alarmabruf; ein Abruf wartet nicht mehr hinter
+  einer laufenden Aktion.
+- Wird nur der Freigabecode geändert, lädt die Integration neu.
+- Unbehandelte Fehler in den Rückspül-Aktionen abgefangen.
+
+### Geändert
+
+- Aktive Zeitintervalle müssen innerhalb eines Tages liegen (Ende nach
+  Beginn); „Pumpe aus" mit gesetzten Wochentagen wird abgelehnt.
+- Die Diagnose enthält die Geräteadresse nicht mehr.
+- Beschreibungstexte der Einrichtung und der Optionen aktualisiert, Grenzen
+  in der Beschreibung dokumentiert.
+
 ## 0.8.0 – 2026-12-08
 
 ### Neu

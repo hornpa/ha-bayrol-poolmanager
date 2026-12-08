@@ -20,6 +20,10 @@ def _parse_datetime(value: object) -> datetime | None:
     return parsed.astimezone(UTC)
 
 
+# Longest gap between two observations that still counts as observed time:
+# two polls at the slowest allowed interval (3600 s) plus a margin.
+MAX_CREDITED_GAP_SECONDS = 7800.0
+
 @dataclass(slots=True)
 class BayrolOperatingHistory:
     """Persistable history derived solely from confirmed local states."""
@@ -124,7 +128,11 @@ class BayrolOperatingHistory:
             and now > self.observed_at
         ):
             interval_start = max(self.observed_at, midnight_utc)
-            if now > interval_start:
+            # Without observations (restart, web interface down) nothing is
+            # known about the pump, so long gaps are not credited.
+            if now > interval_start and (
+                now - self.observed_at
+            ).total_seconds() <= MAX_CREDITED_GAP_SECONDS:
                 self.pump_runtime_seconds += (
                     now - interval_start
                 ).total_seconds()
@@ -136,9 +144,17 @@ class BayrolOperatingHistory:
             and self.backwash_started_at is not None
         ):
             self.last_backwash_at = self.backwash_started_at
-            self.last_backwash_duration_seconds = max(
-                0.0, (now - self.backwash_started_at).total_seconds()
-            )
+            # The end is only known if it was observed without a long gap.
+            if (
+                self.observed_at is not None
+                and (now - self.observed_at).total_seconds()
+                <= MAX_CREDITED_GAP_SECONDS
+            ):
+                self.last_backwash_duration_seconds = max(
+                    0.0, (now - self.backwash_started_at).total_seconds()
+                )
+            else:
+                self.last_backwash_duration_seconds = None
             self.backwash_started_at = None
 
         self.observed_at = now

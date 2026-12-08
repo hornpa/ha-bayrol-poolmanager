@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 
 _LITER_RE = re.compile(r"\(\s*([0-9]+(?:[.,][0-9]+)?)\s*l\s*\)", re.I)
 _WUI_SID_RE = re.compile(r"""wui\.init\(['"]([^'"]+)['"]""")
-_WUI_ACCESS_CODE_FIELD_RE = re.compile(r"\b(42\.\d+\.code)\b")
+_WUI_ACCESS_CODE_FIELD_RE = re.compile(r"\b(42\.[0-9]+\.code)\b")
 _SCHEDULE_RE = re.compile(
     r"^Zeitintervall\s+(?P<index>\d+)\s*\((?P<body>.*)\)$",
     re.I,
@@ -249,7 +249,7 @@ def parse_schedule_interval(
 
 
 _WUI_SPAN_VALUE_RE = re.compile(
-    r'''<span\s+id=["']([0-9.]+\.value)["']\s*>([^<]*)</span>'''
+    r'''<span\b[^>]*\bid=["']([0-9.]+\.value)["'][^>]*>([^<]*)</span>'''
 )
 
 

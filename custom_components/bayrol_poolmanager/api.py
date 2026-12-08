@@ -39,6 +39,8 @@ from .const import (
     WUI_BACKWASH_SCHEDULE_FIELDS,
     WUI_BACKWASH_SCHEDULE_KEYS,
     WUI_BACKWASH_TIMER_PAGE_COMMAND,
+    WUI_CLOCK_KEY,
+    WUI_CLOCK_STALE_SECONDS,
     WUI_BACKWASH_MODES,
     WUI_BACKWASH_PAGE_COMMAND,
     WUI_BACKWASH_STATUS_KEY,
@@ -99,6 +101,7 @@ _WUI_ALLOWED_READ_KEYS = (
     frozenset(WUI_READ_KEYS)
     | WUI_SCHEDULE_DETAIL_KEYS
     | WUI_BACKWASH_SCHEDULE_KEYS
+    | {WUI_CLOCK_KEY}
 )
 _WUI_SCHEDULE_WRITE_KEYS = WUI_SCHEDULE_DETAIL_KEYS | WUI_BACKWASH_SCHEDULE_KEYS
 _BACKWASH_START_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
@@ -161,6 +164,15 @@ class BayrolApi:
         self._wui_cache: dict[str, str] = {}
         self._wui_cache_sid: str | None = None
         self._wui_cache_since = 0.0
+        self._wui_clock_seen = 0.0
+        # Longer timeout for the WUI while a schedule action runs. Modbus and
+        # XML reads keep using self.timeout.
+        self._wui_timeout_override: float | None = None
+
+    @property
+    def _wui_timeout(self) -> float:
+        """Return the timeout for one request to the local web interface."""
+        return self._wui_timeout_override or self.timeout
 
     @property
     def configuration_url(self) -> str:
@@ -229,7 +241,11 @@ class BayrolApi:
 
         wui: WuiSnapshot | None = None
         wui_error = False
-        if self.username and self.password is not None:
+        if self._wui_lock.locked():
+            # A timer or backwash action holds the web interface. The
+            # coordinator keeps the last confirmed state for this poll.
+            pass
+        elif self.username and self.password is not None:
             try:
                 wui_values = await self._async_wui_get(WUI_READ_KEYS)
                 wui = self._parse_wui_snapshot(wui_values)
@@ -346,7 +362,10 @@ class BayrolApi:
                     self._wui_cache = {}
                     self._wui_cache_sid = self._wui_sid
                     self._wui_cache_since = time.monotonic()
-                response = await self._async_wui_post({"get": list(keys)})
+                    self._wui_clock_seen = 0.0
+                response = await self._async_wui_post(
+                    {"get": [*keys, WUI_CLOCK_KEY]}
+                )
             except BayrolConnectionError as err:
                 last_connection_error = err
                 self._wui_sid = None
@@ -365,7 +384,15 @@ class BayrolApi:
                 self._wui_cache.update(
                     {key: str(value) for key, value in data.items()}
                 )
-            if all(key in self._wui_cache for key in keys):
+                if WUI_CLOCK_KEY in data:
+                    self._wui_clock_seen = time.monotonic()
+            # The clock changes every minute. An answer without it after
+            # that time is not a credible "nothing changed".
+            alive = (
+                time.monotonic() - self._wui_clock_seen
+                <= WUI_CLOCK_STALE_SECONDS
+            )
+            if alive and all(key in self._wui_cache for key in keys):
                 return {key: self._wui_cache[key] for key in keys}
             self._wui_sid = None
             self._pump_access_granted = False
@@ -484,6 +511,17 @@ class BayrolApi:
             SCHEDULE_FIELD_END: normalize_schedule_time(end),
             SCHEDULE_FIELD_WEEKDAYS: str(weekdays_mask),
         }
+        if weekdays_mask:
+            if operation == "off":
+                raise ValueError(
+                    "Refusing an active interval that switches the pump off; "
+                    "clear the weekdays to disable an interval"
+                )
+            # How the device treats empty or overnight windows is unverified.
+            if desired[SCHEDULE_FIELD_START] >= desired[SCHEDULE_FIELD_END]:
+                raise ValueError(
+                    "Refusing an interval whose end is not after its start"
+                )
         order = (
             SCHEDULE_FIELD_OPERATION,
             SCHEDULE_FIELD_START,
@@ -494,8 +532,9 @@ class BayrolApi:
         weekdays_key = fields[SCHEDULE_FIELD_WEEKDAYS][0]
 
         async with self._wui_lock:
-            polling_timeout = self.timeout
-            self.timeout = max(polling_timeout, SCHEDULE_WUI_TIMEOUT_SECONDS)
+            self._wui_timeout_override = max(
+                self.timeout, SCHEDULE_WUI_TIMEOUT_SECONDS
+            )
             try:
                 # Unlock the pump pages first: the interval detail fields are
                 # only readable behind that access.
@@ -519,29 +558,57 @@ class BayrolApi:
                     steps.append(
                         (SCHEDULE_FIELD_WEEKDAYS, desired[SCHEDULE_FIELD_WEEKDAYS])
                     )
+                cleared_for_reprogramming = False
                 for name, wanted in steps:
                     value_key, editor_command = fields[name]
-                    # A read-back may have renewed the session, which drops the
-                    # pump-page access; this is a no-op while it is still held.
-                    await self._async_ensure_pump_access_locked()
-                    # Mirror the local web interface: open the editor page of
-                    # the field first, then send its single value.
-                    await self._async_wui_command_page(editor_command)
-                    write_error: Exception | None = None
-                    self._schedule_write_armed = (value_key, wanted)
                     try:
-                        await self._async_wui_post({"set": {value_key: wanted}})
-                    except (BayrolConnectionError, BayrolProtocolError) as err:
-                        # Never repeat the write; confirm by read-back only.
-                        write_error = err
-                    finally:
-                        self._schedule_write_armed = None
-                    await self._async_confirm_schedule_field_locked(
-                        value_key, wanted, write_error
-                    )
+                        # A read-back may have renewed the session, which
+                        # drops the pump-page access; this is a no-op while
+                        # it is still held.
+                        await self._async_ensure_pump_access_locked()
+                        # Mirror the local web interface: open the editor
+                        # page of the field first, then send its value.
+                        await self._async_wui_command_page(editor_command)
+                        write_error: Exception | None = None
+                        self._schedule_write_armed = (value_key, wanted)
+                        try:
+                            await self._async_wui_post(
+                                {"set": {value_key: wanted}}
+                            )
+                        except (
+                            BayrolConnectionError,
+                            BayrolProtocolError,
+                        ) as err:
+                            # Never repeat the write; confirm by read-back.
+                            write_error = err
+                        finally:
+                            self._schedule_write_armed = None
+                        await self._async_confirm_schedule_field_locked(
+                            value_key, wanted, write_error
+                        )
+                    except (
+                        BayrolAuthenticationError,
+                        BayrolConnectionError,
+                        BayrolProtocolError,
+                        BayrolWriteError,
+                    ) as err:
+                        if cleared_for_reprogramming:
+                            raise BayrolWriteError(
+                                f"Timer interval {index} was switched off "
+                                "for reprogramming and could not be "
+                                "completed; it is off now and must be set "
+                                "again"
+                            ) from err
+                        raise
+                    if (
+                        name == SCHEDULE_FIELD_WEEKDAYS
+                        and wanted == "0"
+                        and desired[SCHEDULE_FIELD_WEEKDAYS] != "0"
+                    ):
+                        cleared_for_reprogramming = True
                 confirmed = await self._async_wui_read_details_locked(keys)
             finally:
-                self.timeout = polling_timeout
+                self._wui_timeout_override = None
         if any(
             confirmed[fields[name][0]] != desired[name] for name in order
         ):
@@ -559,13 +626,14 @@ class BayrolApi:
                 "Filter-pump access code is missing"
             )
         async with self._wui_lock:
-            polling_timeout = self.timeout
-            self.timeout = max(polling_timeout, SCHEDULE_WUI_TIMEOUT_SECONDS)
+            self._wui_timeout_override = max(
+                self.timeout, SCHEDULE_WUI_TIMEOUT_SECONDS
+            )
             try:
                 await self._async_open_schedule_session_locked()
                 return await self._async_read_backwash_schedule_locked()
             finally:
-                self.timeout = polling_timeout
+                self._wui_timeout_override = None
 
     async def async_set_backwash_schedule(
         self,
@@ -608,8 +676,9 @@ class BayrolApi:
         }
 
         async with self._wui_lock:
-            polling_timeout = self.timeout
-            self.timeout = max(polling_timeout, SCHEDULE_WUI_TIMEOUT_SECONDS)
+            self._wui_timeout_override = max(
+                self.timeout, SCHEDULE_WUI_TIMEOUT_SECONDS
+            )
             try:
                 await self._async_open_schedule_session_locked()
                 current = await self._async_read_backwash_schedule_locked()
@@ -641,7 +710,7 @@ class BayrolApi:
                     )
                 confirmed = await self._async_read_backwash_schedule_locked()
             finally:
-                self.timeout = polling_timeout
+                self._wui_timeout_override = None
         if any(confirmed[name] != wanted for name, wanted in desired.items()):
             raise BayrolWriteVerificationError(
                 "Backwash-schedule read-back did not match"
@@ -842,7 +911,9 @@ class BayrolApi:
             WUI_BACKWASH_MODE_KEY,
             WUI_BACKWASH_STATUS_KEY,
             WUI_PUMP_STATUS_KEY,
+            WUI_PUMP_ACTIVE_TEXT_KEY,
         )
+        elevated_before = False
         self._backwash_command_pending = True
         write_error: Exception | None = None
         try:
@@ -864,6 +935,15 @@ class BayrolApi:
                     raise BayrolWriteError(
                         "Filter pump is not confirmed running"
                     )
+
+                # A pump that already runs at increased power (timer
+                # interval) proves nothing about a started backwash.
+                elevated_before = (
+                    parse_pump_operation(
+                        current.get(WUI_PUMP_ACTIVE_TEXT_KEY, ""), True
+                    )
+                    == "elevated"
+                )
 
                 # The PM5 exposes function writes only after their owning
                 # page has been opened in the same authenticated session.
@@ -908,12 +988,16 @@ class BayrolApi:
                     continue
                 if parse_addon_led_running(
                     readback[WUI_BACKWASH_STATUS_KEY]
-                ) is True or parse_pump_operation(
-                    readback.get(WUI_PUMP_ACTIVE_TEXT_KEY, ""),
-                    parse_addon_led_running(
-                        readback.get(WUI_PUMP_STATUS_KEY, "")
-                    ),
-                ) == "elevated":
+                ) is True or (
+                    not elevated_before
+                    and parse_pump_operation(
+                        readback.get(WUI_PUMP_ACTIVE_TEXT_KEY, ""),
+                        parse_addon_led_running(
+                            readback.get(WUI_PUMP_STATUS_KEY, "")
+                        ),
+                    )
+                    == "elevated"
+                ):
                     return True
 
             if write_error is not None:
@@ -933,7 +1017,13 @@ class BayrolApi:
             try:
                 await self._async_ensure_pump_access_once_locked()
                 return
-            except BayrolConnectionError:
+            except (
+                BayrolAuthenticationError,
+                BayrolConnectionError,
+                BayrolProtocolError,
+            ):
+                # Also covers a session the device dropped silently: the
+                # page then shows the login instead of the code field.
                 self._wui_sid = None
                 self._pump_access_granted = False
                 if attempt:
@@ -983,6 +1073,18 @@ class BayrolApi:
                 WUI_BACKWASH_START_KEY not in page
                 or WUI_BACKWASH_MODE_KEY not in page
             ):
+                # A silently dropped session shows the login page here.
+                self._wui_sid = None
+                self._pump_access_granted = False
+                if attempt == 0:
+                    await self._async_wui_get_locked(
+                        (
+                            WUI_BACKWASH_MODE_KEY,
+                            WUI_BACKWASH_STATUS_KEY,
+                            WUI_PUMP_STATUS_KEY,
+                        )
+                    )
+                    continue
                 raise BayrolAuthenticationError(
                     "Backwash page does not expose the start function"
                 )
@@ -1005,7 +1107,7 @@ class BayrolApi:
         if self._wui_sid is None:
             raise BayrolAuthenticationError("WUI session is missing")
         try:
-            async with asyncio.timeout(self.timeout):
+            async with asyncio.timeout(self._wui_timeout):
                 async with self.session.get(
                     f"http://{self.host}{XML_PATH}",
                     params={"sid": self._wui_sid, "cmd": command},
@@ -1023,7 +1125,7 @@ class BayrolApi:
         if not self.username or self.password is None:
             raise BayrolAuthenticationError("WUI credentials are missing")
         try:
-            async with asyncio.timeout(self.timeout):
+            async with asyncio.timeout(self._wui_timeout):
                 async with self.session.get(
                     f"http://{self.host}{XML_PATH}",
                     params={"agent": "pc"},
@@ -1054,7 +1156,9 @@ class BayrolApi:
         """POST WUI JSON after enforcing the exact operation allowlist."""
         if set(payload) == {"set"}:
             values = payload["set"]
-            if not isinstance(values, dict):
+            if not isinstance(values, dict) or not all(
+                isinstance(key, str) for key in values
+            ):
                 raise ValueError("Refusing an invalid WUI set")
             auth_values = {
                 "9.17401.user": self.username,
@@ -1070,6 +1174,7 @@ class BayrolApi:
                 and bool(self.pump_access_code)
                 and next(iter(values)).startswith("42.")
                 and next(iter(values)).endswith(".code")
+                and next(iter(values))[3:-5].isascii()
                 and next(iter(values))[3:-5].isdigit()
                 and next(iter(values.values())) == self.pump_access_code
             )
@@ -1104,8 +1209,10 @@ class BayrolApi:
                 raise ValueError("Refusing a WUI set outside the allowlist")
         elif set(payload) == {"get"}:
             values = payload["get"]
-            if not isinstance(values, list) or not set(values).issubset(
-                _WUI_ALLOWED_READ_KEYS
+            if (
+                not isinstance(values, list)
+                or not all(isinstance(key, str) for key in values)
+                or not set(values).issubset(_WUI_ALLOWED_READ_KEYS)
             ):
                 raise ValueError("Refusing a WUI key outside the read allowlist")
         else:
@@ -1114,7 +1221,7 @@ class BayrolApi:
         if self._wui_sid is None:
             raise BayrolAuthenticationError("WUI session is missing")
         try:
-            async with asyncio.timeout(self.timeout):
+            async with asyncio.timeout(self._wui_timeout):
                 async with self.session.post(
                     f"http://{self.host}{XML_PATH}",
                     params={"sid": self._wui_sid},

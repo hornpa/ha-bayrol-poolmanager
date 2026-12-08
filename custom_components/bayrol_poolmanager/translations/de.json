@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Lokalen PoolManager verbinden",
-        "description": "Diese Version liest ausschließlich lokale Modbus-, XML- und freigegebene WUI-Daten. Eine Steuerung des PoolManagers ist nicht möglich.",
+        "description": "Verbindet lokal über Modbus TCP und die Weboberfläche des PoolManagers. Alle Schreibfunktionen (Pumpenmodus, Rückspülstart, Zeitschaltuhren) sind aus, bis sie in den Optionen freigegeben werden.",
         "data": {
           "host": "Host",
           "port": "Modbus-Port",
@@ -26,7 +26,7 @@
   "options": {
     "step": {
       "init": {
-        "title": "PoolManager-Leseoptionen",
+        "title": "PoolManager-Optionen",
         "description": "Abfrage und Fähigkeiten bleiben lokal. Alle Schreibbereiche sind standardmäßig aus und werden getrennt freigeschaltet. Die Rückspülsteuerung startet nur das vollständig am Gerät konfigurierte Programm; sie kann es weder stoppen noch verändern.",
         "data": {
           "redox_enabled": "Redox-Sonde vorhanden",

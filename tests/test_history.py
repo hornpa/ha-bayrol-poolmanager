@@ -25,6 +25,23 @@ SPEC.loader.exec_module(history_module)
 class OperatingHistoryTest(unittest.TestCase):
     timezone = ZoneInfo("Europe/Berlin")
 
+    def test_long_gap_without_observations_is_not_credited(self) -> None:
+        state = history_module.BayrolOperatingHistory()
+        # Running at 01:00, then nothing is observed for nine hours
+        # (restart, web interface down). Only what follows counts.
+        state.update(
+            datetime(2026, 7, 30, 1, 0, tzinfo=UTC), True, True, self.timezone
+        )
+        state.update(
+            datetime(2026, 7, 30, 10, 0, tzinfo=UTC), True, False, self.timezone
+        )
+        self.assertEqual(state.pump_runtime_seconds, 0)
+        self.assertIsNone(state.last_backwash_duration_seconds)
+        state.update(
+            datetime(2026, 7, 30, 10, 5, tzinfo=UTC), True, False, self.timezone
+        )
+        self.assertEqual(state.pump_runtime_seconds, 300)
+
     def test_accumulates_only_confirmed_running_intervals(self) -> None:
         state = history_module.BayrolOperatingHistory()
         state.update(

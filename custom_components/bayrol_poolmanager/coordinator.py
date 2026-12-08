@@ -34,6 +34,7 @@ from .const import (
     DEFAULT_SCAN_INTERVAL_SECONDS,
     DEFAULT_SCHEDULE_CONTROL_ENABLED,
     DOMAIN,
+    STALE_AUXILIARY_POLLS,
 )
 from .history import BayrolOperatingHistory
 from .models import (
@@ -67,6 +68,8 @@ class BayrolCoordinator(DataUpdateCoordinator[BayrolSnapshot]):
         )
         self.api = api
         self.consecutive_modbus_failures = 0
+        self.consecutive_alarm_failures = 0
+        self.consecutive_wui_failures = 0
         self.pump_control_enabled = config_entry.options.get(
             CONF_PUMP_CONTROL_ENABLED, DEFAULT_PUMP_CONTROL_ENABLED
         )
@@ -338,9 +341,21 @@ class BayrolCoordinator(DataUpdateCoordinator[BayrolSnapshot]):
         if self.data is None:
             self._update_history(snapshot)
             return snapshot
+        # One dropped request is bridged with the last state. After several
+        # in a row the old state is no longer presented as current: flow and
+        # alarm entities then become unknown instead of staying "fine".
+        if snapshot.active_alarms is None:
+            self.consecutive_alarm_failures += 1
+        else:
+            self.consecutive_alarm_failures = 0
+        if snapshot.wui is None and snapshot.wui_error:
+            self.consecutive_wui_failures += 1
+        elif snapshot.wui is not None:
+            self.consecutive_wui_failures = 0
         active_alarms = (
             snapshot.active_alarms
             if snapshot.active_alarms is not None
+            or self.consecutive_alarm_failures >= STALE_AUXILIARY_POLLS
             else self.data.active_alarms
         )
         canisters = {
@@ -354,6 +369,7 @@ class BayrolCoordinator(DataUpdateCoordinator[BayrolSnapshot]):
         wui = (
             snapshot.wui
             if snapshot.wui is not None
+            or self.consecutive_wui_failures >= STALE_AUXILIARY_POLLS
             else self.data.wui
         )
         merged = replace(
@@ -378,4 +394,3 @@ class BayrolCoordinator(DataUpdateCoordinator[BayrolSnapshot]):
             )
         self._update_history(snapshot)
         return merged
-    DEFAULT_BACKWASH_CONTROL_ENABLED,

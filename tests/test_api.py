@@ -106,7 +106,12 @@ class ApiReadOnlyContractTest(unittest.IsolatedAsyncioTestCase):
         api._async_wui_post = AsyncMock(
             side_effect=[
                 api_module.BayrolConnectionError("timeout"),
-                {"data": {const.WUI_PUMP_MODE_KEY: "8"}},
+                {
+                    "data": {
+                        const.WUI_PUMP_MODE_KEY: "8",
+                        const.WUI_CLOCK_KEY: "10:00",
+                    }
+                },
             ]
         )
 
@@ -136,7 +141,12 @@ class ApiReadOnlyContractTest(unittest.IsolatedAsyncioTestCase):
         # The device reports a value once and then only when it changes.
         api._async_wui_post = AsyncMock(
             side_effect=[
-                {"data": {const.WUI_PUMP_MODE_KEY: "8"}},
+                {
+                    "data": {
+                        const.WUI_PUMP_MODE_KEY: "8",
+                        const.WUI_CLOCK_KEY: "10:00",
+                    }
+                },
                 {"data": {}},
                 {"data": {const.WUI_PUMP_MODE_KEY: "2"}},
                 {},
@@ -159,9 +169,19 @@ class ApiReadOnlyContractTest(unittest.IsolatedAsyncioTestCase):
         api._wui_sid = "first-session"
         api._async_wui_post = AsyncMock(
             side_effect=[
-                {"data": {const.WUI_PUMP_MODE_KEY: "8"}},
+                {
+                    "data": {
+                        const.WUI_PUMP_MODE_KEY: "8",
+                        const.WUI_CLOCK_KEY: "10:00",
+                    }
+                },
                 {"data": {}},
-                {"data": {const.WUI_PUMP_MODE_KEY: "16"}},
+                {
+                    "data": {
+                        const.WUI_PUMP_MODE_KEY: "16",
+                        const.WUI_CLOCK_KEY: "10:01",
+                    }
+                },
             ]
         )
 
@@ -183,7 +203,12 @@ class ApiReadOnlyContractTest(unittest.IsolatedAsyncioTestCase):
         api = api_module.BayrolApi(object(), "pool.local", 502, 1)
         api._wui_sid = "old-session"
         api._async_wui_post = AsyncMock(
-            return_value={"data": {const.WUI_PUMP_MODE_KEY: "8"}}
+            return_value={
+                "data": {
+                    const.WUI_PUMP_MODE_KEY: "8",
+                    const.WUI_CLOCK_KEY: "10:00",
+                }
+            }
         )
 
         async def fake_login() -> None:
@@ -198,6 +223,102 @@ class ApiReadOnlyContractTest(unittest.IsolatedAsyncioTestCase):
 
         api._async_wui_login.assert_awaited_once()
         self.assertEqual(api._wui_sid, "new-session")
+
+    async def test_answer_without_clock_is_not_trusted_after_a_minute(
+        self,
+    ) -> None:
+        api = api_module.BayrolApi(object(), "pool.local", 502, 1)
+        api._wui_sid = "quiet-session"
+        fresh = {
+            "data": {
+                const.WUI_PUMP_MODE_KEY: "16",
+                const.WUI_CLOCK_KEY: "10:02",
+            }
+        }
+        api._async_wui_post = AsyncMock(
+            side_effect=[
+                {
+                    "data": {
+                        const.WUI_PUMP_MODE_KEY: "8",
+                        const.WUI_CLOCK_KEY: "10:00",
+                    }
+                },
+                {"data": {}},
+                fresh,
+            ]
+        )
+
+        async def fake_login() -> None:
+            api._wui_sid = "renewed-session"
+
+        api._async_wui_login = AsyncMock(side_effect=fake_login)
+        await api._async_wui_get_locked((const.WUI_PUMP_MODE_KEY,))
+        # More than a minute later the clock must have changed. An empty
+        # answer is then a dead session, not "nothing changed".
+        api._wui_clock_seen -= const.WUI_CLOCK_STALE_SECONDS + 1
+
+        values = await api._async_wui_get_locked((const.WUI_PUMP_MODE_KEY,))
+
+        self.assertEqual(values[const.WUI_PUMP_MODE_KEY], "16")
+        api._async_wui_login.assert_awaited_once()
+        self.assertEqual(
+            api._async_wui_post.await_args_list[0].args[0],
+            {"get": [const.WUI_PUMP_MODE_KEY, const.WUI_CLOCK_KEY]},
+        )
+
+    async def test_rejects_malformed_payload_shapes(self) -> None:
+        api = api_module.BayrolApi(
+            object(),
+            "pool.local",
+            502,
+            1,
+            pump_control_enabled=True,
+            pump_access_code="test-code",
+        )
+        api._wui_sid = "test-session"
+        for payload in (
+            {"get": [["60.5427.value"]]},
+            {"get": [1]},
+            {"set": {1: "test-code"}},
+            {"set": {"42.\u0663.code": "test-code"}},
+            {"set": {"42.\u00b2.code": "test-code"}},
+        ):
+            with self.subTest(payload=payload):
+                with self.assertRaises(ValueError):
+                    await api._async_wui_post(payload)
+
+    async def test_snapshot_does_not_queue_behind_a_running_action(
+        self,
+    ) -> None:
+        api = api_module.BayrolApi(
+            object(),
+            "pool.local",
+            502,
+            1,
+            username="local-user",
+            password="local-password",
+        )
+        api._async_read_registers = AsyncMock(return_value={"ph": 7.2})
+        api._async_fetch_xml = AsyncMock(
+            side_effect=api_module.BayrolConnectionError("down")
+        )
+        api._async_wui_get = AsyncMock()
+
+        async with api._wui_lock:
+            snapshot = await asyncio.wait_for(
+                api.async_fetch_snapshot(), timeout=2
+            )
+
+        api._async_wui_get.assert_not_awaited()
+        self.assertIsNone(snapshot.wui)
+        self.assertFalse(snapshot.wui_error)
+
+    def test_wui_timeout_override_leaves_polling_timeout_alone(self) -> None:
+        api = api_module.BayrolApi(object(), "pool.local", 502, 1, timeout=5.0)
+        self.assertEqual(api._wui_timeout, 5.0)
+        api._wui_timeout_override = 20.0
+        self.assertEqual(api._wui_timeout, 20.0)
+        self.assertEqual(api.timeout, 5.0)
 
     async def test_redox_option_removes_redox_modbus_reads(self) -> None:
         api = api_module.BayrolApi(
@@ -617,6 +738,83 @@ class ScheduleWriteContractTest(unittest.IsolatedAsyncioTestCase):
             const.SCHEDULE_SESSION_ATTEMPTS,
         )
 
+    async def test_rejects_contradictory_or_unverified_intervals(
+        self,
+    ) -> None:
+        for kwargs in (
+            dict(weekdays_mask=127, start="10:00", end="10:00", operation="eco"),
+            dict(weekdays_mask=127, start="22:00", end="06:00", operation="eco"),
+            dict(weekdays_mask=1, start="08:00", end="09:00", operation="off"),
+        ):
+            with self.subTest(kwargs=kwargs):
+                api = self._schedule_api()
+                api._async_open_schedule_session_locked = AsyncMock()
+                api._async_wui_post = AsyncMock()
+                with self.assertRaises(ValueError):
+                    await api.async_set_schedule_interval(2, **kwargs)
+                api._async_open_schedule_session_locked.assert_not_awaited()
+                api._async_wui_post.assert_not_awaited()
+
+    async def test_error_says_when_an_interval_was_left_switched_off(
+        self,
+    ) -> None:
+        api = self._schedule_api()
+        state = {
+            self.OPERATION_KEY: "4",
+            self.WEEKDAYS_KEY: "127",
+            self.START_KEY: "02:00:00",
+            self.END_KEY: "23:00:00",
+        }
+        writes = self._device(api, state)
+        real_post = api._async_wui_post.side_effect
+
+        async def post(payload):
+            # The device takes the switch-off but ignores the new start.
+            if self.START_KEY in payload["set"]:
+                writes.append(payload)
+                return {"status": {"code": 0}}
+            return await real_post(payload)
+
+        api._async_wui_post = AsyncMock(side_effect=post)
+        original_sleep = api_module.asyncio.sleep
+        api_module.asyncio.sleep = AsyncMock()
+        try:
+            with self.assertRaisesRegex(
+                api_module.BayrolWriteError, "interval 2 was switched off"
+            ):
+                await api.async_set_schedule_interval(
+                    2,
+                    weekdays_mask=127,
+                    start="00:00",
+                    end="23:00",
+                    operation="eco",
+                )
+        finally:
+            api_module.asyncio.sleep = original_sleep
+        self.assertEqual(state[self.WEEKDAYS_KEY], "0")
+        self.assertIsNone(api._wui_timeout_override)
+        self.assertIsNone(api._schedule_write_armed)
+
+    async def test_first_step_failure_is_reported_unchanged(self) -> None:
+        api = self._schedule_api()
+        self._device(api, self._off_state())
+        api._async_wui_post = AsyncMock(return_value={"status": {"code": 0}})
+        original_sleep = api_module.asyncio.sleep
+        api_module.asyncio.sleep = AsyncMock()
+        try:
+            with self.assertRaises(
+                api_module.BayrolWriteVerificationError
+            ):
+                await api.async_set_schedule_interval(
+                    2,
+                    weekdays_mask=127,
+                    start="10:00",
+                    end="14:00",
+                    operation="normal",
+                )
+        finally:
+            api_module.asyncio.sleep = original_sleep
+
     async def test_schedule_set_is_refused_unless_armed(self) -> None:
         api = self._schedule_api()
         api._wui_sid = "test-session"
@@ -921,10 +1119,15 @@ class BackwashScheduleContractTest(unittest.IsolatedAsyncioTestCase):
         page = (
             '<span id="41.10007.value">03.12.2026</span>'
             "<span id='41.10005.value'> 10.12.2026 </span>"
+            '<span class="x" id="41.10006.value" title="t">01.01.2011</span>'
         )
         self.assertEqual(
             parser.parse_wui_page_values(page),
-            {"41.10007.value": "03.12.2026", "41.10005.value": "10.12.2026"},
+            {
+                "41.10007.value": "03.12.2026",
+                "41.10005.value": "10.12.2026",
+                "41.10006.value": "01.01.2011",
+            },
         )
 
     async def test_requires_opt_in_for_read_and_write(self) -> None:
@@ -1126,9 +1329,13 @@ class BackwashStartWriteContractTest(unittest.IsolatedAsyncioTestCase):
         api._async_wui_command_page = AsyncMock(
             return_value=f"<script>{const.WUI_BACKWASH_MODE_KEY}</script>"
         )
+        api._async_wui_get_locked = AsyncMock(return_value={})
 
         with self.assertRaises(api_module.BayrolAuthenticationError):
             await api._async_ensure_backwash_page_locked()
+        # The page is tried once more in a renewed session, never more.
+        self.assertEqual(api._async_wui_command_page.await_count, 2)
+        self.assertIsNone(api._wui_sid)
 
     async def test_never_retries_failed_start_write(self) -> None:
         api = self._control_api()
