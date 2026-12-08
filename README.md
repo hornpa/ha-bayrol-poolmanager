@@ -9,6 +9,42 @@ PoolManagers. Ein Zugang zur BAYROL-Cloud ist nicht erforderlich.
 > zu BAYROL. Es wird nicht von BAYROL unterstützt. Die Steuerfunktionen können
 > reale Pooltechnik schalten und sind deshalb standardmäßig deaktiviert.
 
+## So kann es aussehen
+
+Die Bilder zeigen ein Beispiel-Dashboard aus dem laufenden Betrieb. Alle Werte
+kommen aus den Entitäten und Aktionen dieser Integration; Karten, Formulare
+und der Frostwächter sind mit Home-Assistant-Bordmitteln (Vorlagen, Helfer,
+Skripte) darum herum gebaut und gehören nicht zum Lieferumfang.
+
+**Auf einen Blick: Zustand, Filterpumpe und Zeitschaltuhr**
+
+![Übersicht mit Alarmstatus, Filterpumpe, Zeitschaltuhr und Frostwächter](docs/images/uebersicht.png)
+
+Pumpenbetrieb, Durchfluss und die aktiven Zeitintervalle liest die Integration
+lokal aus dem PoolManager. Mit dem Durchfluss-Sensor lässt sich zum Beispiel
+ein Frostwächter bauen, der warnt, wenn es friert und die Pumpe steht.
+
+**Zeitschaltuhren ändern, ohne zum Gerät zu gehen**
+
+![Formulare für die Zeitintervalle der Filterpumpe und die Rückspülung](docs/images/zeitschaltuhr-rueckspuelung.png)
+
+Die Aktionen `set_filter_schedule`, `get_backwash_schedule` und
+`set_backwash_schedule` setzen die Zeitintervalle der Filterpumpe und den
+Rhythmus der automatischen Rückspülung. Jeder Wert wird einmal geschrieben und
+am Gerät zurückgelesen. So lässt sich die Rückspülung etwa im Winter
+automatisch auf alle zwei Wochen stellen.
+
+**Wasserwerte und Chemievorrat**
+
+![pH, Chlor, Wassertemperatur und Kanisterstände](docs/images/wasser-vorrat.png)
+
+**Meldungen mit konkreter Ursache**
+
+![Alarmübersicht mit Einzelmeldungen](docs/images/meldungen.png)
+
+Der Alarmstatus liefert die aktiven Alarmnummern als Attribut. Daraus lassen
+sich Einzelmeldungen und Benachrichtigungen mit Klartext bauen.
+
 ## Funktionen
 
 - pH-Wert, freies Chlor, optional Redox und Wassertemperatur
