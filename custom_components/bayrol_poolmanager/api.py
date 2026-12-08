@@ -31,6 +31,7 @@ from .const import (
     SCHEDULE_SESSION_ATTEMPTS,
     SCHEDULE_SESSION_RETRY_DELAY_SECONDS,
     SCHEDULE_WUI_TIMEOUT_SECONDS,
+    SIGNED_MEASUREMENTS,
     WUI_BACKWASH_CYCLE_VALUES,
     WUI_BACKWASH_LAST_KEY,
     WUI_BACKWASH_MODE_KEY,
@@ -206,10 +207,13 @@ class BayrolApi:
                 or definition[0] not in {"redox", "redox_setpoint"}
             )
             measurements = await self._async_read_registers(definitions)
+            modbus_failure: Exception | None = None
         except (OSError, asyncio.TimeoutError, BayrolProtocolError) as err:
-            raise BayrolConnectionError(
-                f"Cannot read Modbus data from {self.host}"
-            ) from err
+            # Alarms, canisters and the web interface are independent of
+            # Modbus and are still read; only the measurements are missing.
+            measurements = {}
+            modbus_failure = err
+            _LOGGER.debug("Modbus read failed: %s", err)
 
         xml_errors: list[str] = []
         active_alarms: dict[int, str] | None
@@ -260,12 +264,18 @@ class BayrolApi:
                 wui_error = True
                 _LOGGER.debug("WUI read failed: %s", err)
 
+        if modbus_failure is not None and active_alarms is None and wui is None:
+            # Nothing at all answered: the device is unreachable.
+            raise BayrolConnectionError(
+                f"Cannot read any data from {self.host}"
+            ) from modbus_failure
         return BayrolSnapshot(
             measurements=measurements,
             active_alarms=active_alarms,
             canisters=canisters,
             wui=wui,
             updated_at=datetime.now(UTC),
+            modbus_error=modbus_failure is not None,
             xml_errors=tuple(xml_errors),
             wui_error=wui_error,
         )
@@ -305,6 +315,8 @@ class BayrolApi:
                         expected_unit_id=self.unit_id,
                         expected_function_code=function_code,
                     )
+                    if key in SIGNED_MEASUREMENTS and raw >= 0x8000:
+                        raw -= 0x10000
                     values[key] = raw / divisor
                 return values
             finally:

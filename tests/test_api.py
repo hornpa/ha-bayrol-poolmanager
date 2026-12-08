@@ -338,6 +338,107 @@ class ApiReadOnlyContractTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(api._wui_timeout, 20.0)
         self.assertEqual(api.timeout, 5.0)
 
+    async def test_modbus_outage_keeps_alarms_and_web_interface(self) -> None:
+        api = api_module.BayrolApi(
+            object(),
+            "pool.local",
+            502,
+            1,
+            username="local-user",
+            password="local-password",
+        )
+        api._async_read_registers = AsyncMock(side_effect=OSError("down"))
+        api._async_fetch_xml = AsyncMock(
+            side_effect=api_module.BayrolConnectionError("down")
+        )
+        api._async_wui_get = AsyncMock(return_value=_wui_values())
+
+        snapshot = await api.async_fetch_snapshot()
+
+        self.assertTrue(snapshot.modbus_error)
+        self.assertEqual(snapshot.measurements, {})
+        self.assertIsNotNone(snapshot.wui)
+        self.assertIsNone(snapshot.active_alarms)
+
+    async def test_total_outage_is_a_connection_error(self) -> None:
+        api = api_module.BayrolApi(
+            object(),
+            "pool.local",
+            502,
+            1,
+            username="local-user",
+            password="local-password",
+        )
+        api._async_read_registers = AsyncMock(side_effect=OSError("down"))
+        api._async_fetch_xml = AsyncMock(
+            side_effect=api_module.BayrolConnectionError("down")
+        )
+        api._async_wui_get = AsyncMock(
+            side_effect=api_module.BayrolConnectionError("down")
+        )
+        with self.assertRaises(api_module.BayrolConnectionError):
+            await api.async_fetch_snapshot()
+
+    async def test_signed_registers_are_read_as_negative_values(self) -> None:
+        api = api_module.BayrolApi(object(), "pool.local", 502, 1)
+        raw_values = {4033: 0xFFF6, 4022: 0xFF9C, 4001: 720}  # -10, -100
+
+        class Reader:
+            def __init__(self) -> None:
+                self.pending = b""
+
+            async def readexactly(self, count: int) -> bytes:
+                chunk, self.pending = self.pending[:count], self.pending[count:]
+                return chunk
+
+        class Writer:
+            def __init__(self, reader: Reader) -> None:
+                self.reader = reader
+
+            def write(self, request: bytes) -> None:
+                transaction = request[0:2]
+                unit, function = request[6], request[7]
+                address = int.from_bytes(request[8:10], "big")
+                value = raw_values[address].to_bytes(2, "big")
+                pdu = bytes([function, 2]) + value
+                self.reader.pending = (
+                    transaction
+                    + b"\x00\x00"
+                    + (len(pdu) + 1).to_bytes(2, "big")
+                    + bytes([unit])
+                    + pdu
+                )
+
+            async def drain(self) -> None:
+                return None
+
+            def close(self) -> None:
+                return None
+
+            async def wait_closed(self) -> None:
+                return None
+
+        async def open_connection(host, port):
+            reader = Reader()
+            return reader, Writer(reader)
+
+        original = api_module.asyncio.open_connection
+        api_module.asyncio.open_connection = open_connection
+        try:
+            values = await api._async_read_registers(
+                (
+                    ("water_temperature", 4, 4033, 10.0),
+                    ("redox", 4, 4022, 1.0),
+                    ("ph", 4, 4001, 100.0),
+                )
+            )
+        finally:
+            api_module.asyncio.open_connection = original
+
+        self.assertEqual(
+            values, {"water_temperature": -1.0, "redox": -100.0, "ph": 7.2}
+        )
+
     async def test_redox_option_removes_redox_modbus_reads(self) -> None:
         api = api_module.BayrolApi(
             object(), "pool.local", 502, 1, redox_enabled=False

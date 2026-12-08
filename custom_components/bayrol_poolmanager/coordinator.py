@@ -333,7 +333,19 @@ class BayrolCoordinator(DataUpdateCoordinator[BayrolSnapshot]):
             ):
                 return replace(self.data, modbus_error=True)
             raise UpdateFailed(str(err)) from err
-        self.consecutive_modbus_failures = 0
+        if snapshot.modbus_error:
+            # Only Modbus is down. Bridge a short outage with the last
+            # measurements, then show them as unknown; everything read over
+            # HTTP stays current.
+            self.consecutive_modbus_failures += 1
+            if self.data is None:
+                raise UpdateFailed("Modbus did not answer during setup")
+            if self.consecutive_modbus_failures < STALE_AUXILIARY_POLLS:
+                snapshot = replace(
+                    snapshot, measurements=self.data.measurements
+                )
+        else:
+            self.consecutive_modbus_failures = 0
 
         # The PM5's small HTTP server can sporadically drop one XML request.
         # Keep the last confirmed auxiliary state, but retain the fresh error
@@ -377,7 +389,6 @@ class BayrolCoordinator(DataUpdateCoordinator[BayrolSnapshot]):
             active_alarms=active_alarms,
             canisters=canisters,
             wui=wui,
-            modbus_error=False,
         )
         if (
             self.backwash_command.state == "pending"

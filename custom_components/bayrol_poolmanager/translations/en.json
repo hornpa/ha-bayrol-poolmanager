@@ -12,6 +12,17 @@
           "username": "Local WUI user",
           "password": "Local WUI password"
         }
+      },
+      "reconfigure": {
+        "title": "Change connection",
+        "description": "Change address or local credentials of this PoolManager. Entities and their history are kept.",
+        "data": {
+          "host": "Host",
+          "port": "Modbus port",
+          "unit_id": "Modbus unit ID",
+          "username": "Local WUI user",
+          "password": "Local WUI password"
+        }
       }
     },
     "error": {
@@ -20,7 +31,8 @@
       "invalid_response": "The device returned an invalid response"
     },
     "abort": {
-      "already_configured": "This PoolManager is already configured"
+      "already_configured": "This PoolManager is already configured",
+      "reconfigure_successful": "The connection was updated"
     }
   },
   "options": {

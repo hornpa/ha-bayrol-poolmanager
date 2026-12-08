@@ -98,6 +98,9 @@ Die Integration prüft beim Einrichten sowohl die Modbus-Verbindung als auch
 den Zugriff auf die lokale Weboberfläche. Das normale Abfrageintervall beträgt
 75 Sekunden und kann in den Integrationsoptionen angepasst werden.
 
+Adresse oder Zugangsdaten lassen sich später über **Neu konfigurieren** am
+Integrationseintrag ändern; Entitäten und Verlauf bleiben erhalten.
+
 Die Redox-Sensoren können deaktiviert werden, wenn keine Redox-Sonde
 angeschlossen ist.
 

@@ -2,6 +2,20 @@
 
 Alle wichtigen Änderungen dieses Projekts werden in dieser Datei dokumentiert.
 
+## 0.8.2 – 2026-12-08
+
+### Neu
+
+- Adresse und lokale Zugangsdaten lassen sich über „Neu konfigurieren"
+  ändern. Entitäten und ihr Verlauf bleiben dabei erhalten.
+
+### Behoben
+
+- Fällt nur Modbus aus, bleiben Alarme, Kanister, Pumpenstatus und
+  Zeitschaltuhr aktuell. Die Messwerte werden kurz überbrückt und danach
+  „unbekannt".
+- Wassertemperatur und Redox werden als vorzeichenbehaftete Werte gelesen.
+
 ## 0.8.1 – 2026-12-08
 
 Ergebnis einer Qualitätsprüfung der Schreibpfade, der Sitzungsverwaltung und

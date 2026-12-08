@@ -110,39 +110,39 @@ class BayrolConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     },
                 )
 
-        schema = vol.Schema(
+        return self.async_show_form(
+            step_id="user",
+            data_schema=self._connection_schema(user_input),
+            errors=errors,
+        )
+
+    def _connection_schema(
+        self,
+        user_input: dict[str, Any] | None,
+        current: dict[str, Any] | None = None,
+    ) -> vol.Schema:
+        """Build the connection form, prefilled from input or an entry."""
+        current = current or {}
+
+        def default(key: str, fallback: Any) -> Any:
+            if user_input and key in user_input:
+                return user_input[key]
+            return current.get(key, fallback)
+
+        return vol.Schema(
             {
                 vol.Required(
-                    CONF_HOST,
-                    default=(
-                        user_input.get(CONF_HOST, DEFAULT_HOST)
-                        if user_input
-                        else DEFAULT_HOST
-                    ),
+                    CONF_HOST, default=default(CONF_HOST, DEFAULT_HOST)
                 ): cv.string,
                 vol.Required(
-                    CONF_PORT,
-                    default=(
-                        user_input.get(CONF_PORT, DEFAULT_PORT)
-                        if user_input
-                        else DEFAULT_PORT
-                    ),
+                    CONF_PORT, default=default(CONF_PORT, DEFAULT_PORT)
                 ): cv.port,
                 vol.Required(
                     CONF_UNIT_ID,
-                    default=(
-                        user_input.get(CONF_UNIT_ID, DEFAULT_UNIT_ID)
-                        if user_input
-                        else DEFAULT_UNIT_ID
-                    ),
+                    default=default(CONF_UNIT_ID, DEFAULT_UNIT_ID),
                 ): vol.All(vol.Coerce(int), vol.Range(min=0, max=247)),
                 vol.Required(
-                    CONF_USERNAME,
-                    default=(
-                        user_input.get(CONF_USERNAME, "")
-                        if user_input
-                        else ""
-                    ),
+                    CONF_USERNAME, default=default(CONF_USERNAME, "")
                 ): cv.string,
                 vol.Required(CONF_PASSWORD): selector.TextSelector(
                     selector.TextSelectorConfig(
@@ -151,8 +151,60 @@ class BayrolConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 ),
             }
         )
+
+    async def _async_probe(
+        self, user_input: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, str]]:
+        """Normalize the connection input and test it against the device."""
+        data = {
+            CONF_HOST: user_input[CONF_HOST].strip(),
+            CONF_PORT: user_input[CONF_PORT],
+            CONF_UNIT_ID: user_input[CONF_UNIT_ID],
+            CONF_USERNAME: user_input[CONF_USERNAME].strip(),
+            CONF_PASSWORD: user_input[CONF_PASSWORD],
+        }
+        errors: dict[str, str] = {}
+        api = BayrolApi(
+            async_get_clientsession(self.hass),
+            data[CONF_HOST],
+            data[CONF_PORT],
+            data[CONF_UNIT_ID],
+            data[CONF_USERNAME],
+            data[CONF_PASSWORD],
+        )
+        try:
+            await api.async_probe()
+            await api.async_probe_wui()
+        except BayrolAuthenticationError:
+            errors["base"] = "invalid_auth"
+        except (BayrolConnectionError, OSError, asyncio.TimeoutError):
+            errors["base"] = "cannot_connect"
+        except BayrolProtocolError:
+            errors["base"] = "invalid_response"
+        return data, errors
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Change address or credentials of an existing PoolManager.
+
+        The unique ID is kept on purpose, so all entities and their history
+        stay attached when the device moves to another address.
+        """
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            data, errors = await self._async_probe(user_input)
+            if not errors:
+                return self.async_update_reload_and_abort(
+                    entry,
+                    title=f"BAYROL PoolManager ({data[CONF_HOST]})",
+                    data_updates=data,
+                )
         return self.async_show_form(
-            step_id="user", data_schema=schema, errors=errors
+            step_id="reconfigure",
+            data_schema=self._connection_schema(user_input, dict(entry.data)),
+            errors=errors,
         )
 
 

@@ -12,6 +12,17 @@
           "username": "Lokaler WUI-Benutzer",
           "password": "Lokales WUI-Passwort"
         }
+      },
+      "reconfigure": {
+        "title": "Verbindung ändern",
+        "description": "Adresse oder lokale Zugangsdaten dieses PoolManagers ändern. Entitäten und ihr Verlauf bleiben erhalten.",
+        "data": {
+          "host": "Host",
+          "port": "Modbus-Port",
+          "unit_id": "Modbus-Geräteadresse",
+          "username": "Lokaler WUI-Benutzer",
+          "password": "Lokales WUI-Passwort"
+        }
       }
     },
     "error": {
@@ -20,7 +31,8 @@
       "invalid_response": "Das Gerät hat eine ungültige Antwort geliefert"
     },
     "abort": {
-      "already_configured": "Dieser PoolManager ist bereits eingerichtet"
+      "already_configured": "Dieser PoolManager ist bereits eingerichtet",
+      "reconfigure_successful": "Die Verbindung wurde aktualisiert"
     }
   },
   "options": {

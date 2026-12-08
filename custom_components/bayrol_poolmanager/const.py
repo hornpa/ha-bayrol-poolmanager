@@ -197,6 +197,9 @@ MEASUREMENTS: Final = (
     ("redox_setpoint", 4, 3050, 1.0),
 )
 
+# Registers the device reports as signed 16-bit values.
+SIGNED_MEASUREMENTS: Final = frozenset({"water_temperature", "redox"})
+
 NO_FLOW_ALARM_IDS: Final = frozenset({2003, 2004})
 
 # Alarm ID: (internal key, severity). "ignore" is an operating state.
