@@ -356,7 +356,7 @@ class ScheduleWriteContractTest(unittest.IsolatedAsyncioTestCase):
         writes: list[dict] = []
 
         async def get_locked(keys):
-            return {key: state[key] for key in keys}
+            return {key: state.get(key, "8") for key in keys}
 
         async def post(payload):
             writes.append(payload)
@@ -613,8 +613,10 @@ class ScheduleWriteContractTest(unittest.IsolatedAsyncioTestCase):
             operation="normal",
         )
 
+        # Once before the first detail read, then once per written field.
         self.assertEqual(
-            api._async_ensure_pump_access_locked.await_count, len(writes)
+            api._async_ensure_pump_access_locked.await_count,
+            len(writes) + 1,
         )
 
     async def test_unchanged_interval_writes_nothing(self) -> None:
@@ -639,7 +641,7 @@ class ScheduleWriteContractTest(unittest.IsolatedAsyncioTestCase):
         state = self._off_state()
 
         async def get_locked(keys):
-            return {key: state[key] for key in keys}
+            return {key: state.get(key, "8") for key in keys}
 
         api._async_wui_get_locked = AsyncMock(side_effect=get_locked)
         api._async_ensure_pump_access_locked = AsyncMock()
@@ -676,7 +678,7 @@ class ScheduleWriteContractTest(unittest.IsolatedAsyncioTestCase):
         state[self.END_KEY] = "14:00:00"
 
         async def get_locked(keys):
-            return {key: state[key] for key in keys}
+            return {key: state.get(key, "8") for key in keys}
 
         async def post(payload):
             state.update(payload["set"])

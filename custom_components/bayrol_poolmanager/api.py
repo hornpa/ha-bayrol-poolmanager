@@ -446,6 +446,10 @@ class BayrolApi:
         weekdays_key = fields[SCHEDULE_FIELD_WEEKDAYS][0]
 
         async with self._wui_lock:
+            # Confirm a valid user session, then unlock the pump pages: the
+            # interval detail fields are only readable behind that access.
+            await self._async_wui_get_locked((WUI_PUMP_MODE_KEY,))
+            await self._async_ensure_pump_access_locked()
             current = await self._async_wui_get_locked(keys)
             # An interval is only reprogrammed while it is switched off: the
             # weekdays are cleared first and the requested days written
