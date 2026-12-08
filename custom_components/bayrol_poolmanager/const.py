@@ -22,6 +22,8 @@ DEFAULT_PUMP_CONTROL_ENABLED: Final = False
 DEFAULT_BACKWASH_CONTROL_ENABLED: Final = False
 DEFAULT_SCHEDULE_CONTROL_ENABLED: Final = False
 SERVICE_SET_FILTER_SCHEDULE: Final = "set_filter_schedule"
+SERVICE_GET_BACKWASH_SCHEDULE: Final = "get_backwash_schedule"
+SERVICE_SET_BACKWASH_SCHEDULE: Final = "set_backwash_schedule"
 # The PM5 Modbus server intermittently ignores a new TCP handshake when it
 # follows a cleanly closed connection after only about 60 seconds. A small
 # margin avoids that device-side cooldown while still sampling the observed
@@ -116,6 +118,35 @@ WUI_SCHEDULE_OPERATION_VALUES: Final = {
 # Bit 0 is Monday, bit 6 is Sunday. A mask of 0 switches the interval off.
 SCHEDULE_WEEKDAYS: Final = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 SCHEDULE_READBACK_ATTEMPTS: Final = 3
+
+# Timer of the automatic backwash. Its editor pages ask for the same access
+# code as the pump page, but separately.
+WUI_BACKWASH_TIMER_PAGE_COMMAND: Final = "1.1493.0"
+BACKWASH_FIELD_CYCLE: Final = "cycle"
+BACKWASH_FIELD_WEEKDAYS: Final = "weekdays"
+BACKWASH_FIELD_START: Final = "start"
+# Field name -> (value key, editor page command).
+WUI_BACKWASH_SCHEDULE_FIELDS: Final = {
+    BACKWASH_FIELD_CYCLE: ("35.5695.value", "26.5695.0"),
+    BACKWASH_FIELD_WEEKDAYS: ("36.5694.value", "26.5694.0"),
+    BACKWASH_FIELD_START: ("40.8653.value", "27.8653.0"),
+}
+WUI_BACKWASH_SCHEDULE_KEYS: Final = frozenset(
+    value_key for value_key, _command in WUI_BACKWASH_SCHEDULE_FIELDS.values()
+)
+WUI_BACKWASH_SCHEDULE_EDITOR_COMMANDS: Final = frozenset(
+    command for _value_key, command in WUI_BACKWASH_SCHEDULE_FIELDS.values()
+)
+WUI_BACKWASH_LAST_KEY: Final = "41.10007.value"
+WUI_BACKWASH_NEXT_KEY: Final = "41.10005.value"
+WUI_BACKWASH_CYCLES: Final = {
+    "1": "weekly",
+    "2": "every_2_weeks",
+    "4": "every_3_weeks",
+}
+WUI_BACKWASH_CYCLE_VALUES: Final = {
+    cycle: raw_value for raw_value, cycle in WUI_BACKWASH_CYCLES.items()
+}
 SCHEDULE_SESSION_ATTEMPTS: Final = 3
 # Opening a session on the embedded web server regularly takes longer than
 # the polling timeout, so the schedule action waits more patiently.

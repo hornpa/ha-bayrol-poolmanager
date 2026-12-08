@@ -241,6 +241,22 @@ class BayrolCoordinator(DataUpdateCoordinator[BayrolSnapshot]):
         await self.async_request_refresh()
         return confirmed
 
+    async def async_get_backwash_schedule(self) -> dict[str, str]:
+        """Read the backwash timer from the device."""
+        if not self.schedule_control_enabled:
+            raise BayrolWriteError("Schedule control is disabled")
+        return await self.api.async_get_backwash_schedule()
+
+    async def async_set_backwash_schedule(
+        self, *, cycle: str, weekdays_mask: int, start: str
+    ) -> dict[str, str]:
+        """Program the backwash timer through the guarded API path."""
+        if not self.schedule_control_enabled:
+            raise BayrolWriteError("Schedule control is disabled")
+        return await self.api.async_set_backwash_schedule(
+            cycle=cycle, weekdays_mask=weekdays_mask, start=start
+        )
+
     @property
     def can_start_backwash(self) -> bool:
         """Return whether the last snapshot permits a safe manual start."""

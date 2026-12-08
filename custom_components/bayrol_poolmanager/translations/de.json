@@ -33,7 +33,7 @@
           "scan_interval": "Abfrageintervall (Sekunden)",
           "backwash_control_enabled": "Einmaligen Rückspülstart aktivieren (Lab-Beta)",
           "pump_control_enabled": "Filterpumpensteuerung aktivieren (Lab-Beta)",
-          "schedule_control_enabled": "Programmieren der Filterpumpen-Zeitschaltuhr aktivieren (Lab-Beta)",
+          "schedule_control_enabled": "Programmieren der Zeitschaltuhren von Filterpumpe und Rückspülung aktivieren (Lab-Beta)",
           "pump_access_code": "Filterpumpen-Freigabecode"
         },
         "data_description": {
@@ -41,7 +41,7 @@
           "scan_interval": "75 bis 3600 Sekunden wegen des beobachteten PM5-TCP-Cooldowns.",
           "backwash_control_enabled": "Standardmäßig aus. Die Schaltfläche sendet genau einen Startbefehl, wenn Pumpen-, Durchfluss-, Alarm- und Rückspülstatus sicher sind. Dauer und Ende steuert das Gerät.",
           "pump_control_enabled": "Standardmäßig aus. Aktiviert genau eine nicht-optimistische Modus-Auswahl.",
-          "schedule_control_enabled": "Standardmäßig aus. Aktiviert die Aktion, die die sechs Zeitintervalle der Filterpumpe programmiert. Nutzt den Filterpumpen-Freigabecode.",
+          "schedule_control_enabled": "Standardmäßig aus. Aktiviert die Aktionen, die die sechs Zeitintervalle der Filterpumpe und die Zeitschaltuhr der automatischen Rückspülung programmieren. Nutzt den Filterpumpen-Freigabecode.",
           "pump_access_code": "Beim ersten Aktivieren der Pumpen- oder Zeitschaltuhr-Steuerung erforderlich. Sind beide aus, wird der gespeicherte Code gelöscht."
         }
       }
@@ -224,6 +224,38 @@
           "description": "Betriebsart der Pumpe während des Intervalls."
         }
       }
+    },
+    "get_backwash_schedule": {
+      "name": "Rückspül-Zeitschaltuhr lesen",
+      "description": "Liefert Zyklus, Wochentage und Startzeit der automatischen Rückspülung sowie das Datum der letzten und nächsten Rückspülung. Ändert nichts.",
+      "fields": {
+        "config_entry_id": {
+          "name": "PoolManager",
+          "description": "Nur nötig, wenn mehr als ein PoolManager eingerichtet ist."
+        }
+      }
+    },
+    "set_backwash_schedule": {
+      "name": "Rückspül-Zeitschaltuhr setzen",
+      "description": "Programmiert Zyklus, Wochentage und Startzeit der automatischen Rückspülung. Jedes geänderte Feld wird genau einmal geschrieben und durch Rücklesen bestätigt. Dauer und Rückspülprogramm bleiben unberührt.",
+      "fields": {
+        "config_entry_id": {
+          "name": "PoolManager",
+          "description": "Nur nötig, wenn mehr als ein PoolManager eingerichtet ist."
+        },
+        "cycle": {
+          "name": "Zyklus",
+          "description": "Wie oft die automatische Rückspülung läuft."
+        },
+        "weekdays": {
+          "name": "Wochentage",
+          "description": "Tage, an denen eine Rückspülung starten darf. Mindestens einer."
+        },
+        "start": {
+          "name": "Startzeit",
+          "description": "Uhrzeit, zu der die Rückspülung startet."
+        }
+      }
     }
   },
   "selector": {
@@ -244,6 +276,13 @@
         "normal": "Normal-Betrieb",
         "eco": "Eco-Betrieb",
         "high": "Erhöhte Leistung"
+      }
+    },
+    "backwash_cycle": {
+      "options": {
+        "weekly": "Jede Woche",
+        "every_2_weeks": "Alle 2 Wochen",
+        "every_3_weeks": "Alle 3 Wochen"
       }
     }
   }

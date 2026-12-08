@@ -42,7 +42,11 @@ from .const import (
     DOMAIN,
     PLATFORMS,
     SCHEDULE_WEEKDAYS,
+    SERVICE_GET_BACKWASH_SCHEDULE,
+    SERVICE_SET_BACKWASH_SCHEDULE,
     SERVICE_SET_FILTER_SCHEDULE,
+    WUI_BACKWASH_CYCLES,
+    WUI_BACKWASH_CYCLE_VALUES,
     WUI_SCHEDULE_OPERATION_VALUES,
 )
 from .coordinator import BayrolCoordinator
@@ -55,6 +59,40 @@ ATTR_WEEKDAYS = "weekdays"
 ATTR_START = "start"
 ATTR_END = "end"
 ATTR_OPERATION = "operation"
+ATTR_CYCLE = "cycle"
+
+GET_BACKWASH_SCHEDULE_SCHEMA = vol.Schema(
+    {vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string}
+)
+SET_BACKWASH_SCHEDULE_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+        vol.Required(ATTR_CYCLE): vol.In(tuple(WUI_BACKWASH_CYCLE_VALUES)),
+        vol.Required(ATTR_WEEKDAYS): vol.All(
+            cv.ensure_list,
+            [vol.In(SCHEDULE_WEEKDAYS)],
+            vol.Unique(),
+            vol.Length(min=1),
+        ),
+        vol.Required(ATTR_START): cv.time,
+    }
+)
+
+
+def _backwash_schedule_response(raw: dict[str, str]) -> dict[str, object]:
+    """Translate raw device values into the terms the actions accept."""
+    mask = int(raw["weekdays"])
+    return {
+        "cycle": WUI_BACKWASH_CYCLES.get(raw["cycle"], raw["cycle"]),
+        "weekdays": [
+            day
+            for position, day in enumerate(SCHEDULE_WEEKDAYS)
+            if mask & (1 << position)
+        ],
+        "start": raw["start"],
+        "last_backwash": raw.get("last_backwash", ""),
+        "next_backwash": raw.get("next_backwash", ""),
+    }
 
 SET_FILTER_SCHEDULE_SCHEMA = vol.Schema(
     {
@@ -127,6 +165,68 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             ) from err
         return {"interval": call.data[ATTR_INTERVAL], **confirmed}
 
+    async def async_get_backwash_schedule(call: ServiceCall) -> ServiceResponse:
+        coordinator = _coordinator_for_call(hass, call)
+        if not coordinator.schedule_control_enabled:
+            raise ServiceValidationError(
+                "Schedule control is disabled in the integration options"
+            )
+        try:
+            raw = await coordinator.async_get_backwash_schedule()
+        except (
+            BayrolAuthenticationError,
+            BayrolConnectionError,
+            BayrolProtocolError,
+            BayrolWriteError,
+        ) as err:
+            raise HomeAssistantError(
+                "The PoolManager did not return the backwash schedule"
+            ) from err
+        return _backwash_schedule_response(raw)
+
+    async def async_set_backwash_schedule(call: ServiceCall) -> ServiceResponse:
+        coordinator = _coordinator_for_call(hass, call)
+        if not coordinator.schedule_control_enabled:
+            raise ServiceValidationError(
+                "Schedule control is disabled in the integration options"
+            )
+        weekdays_mask = sum(
+            1 << SCHEDULE_WEEKDAYS.index(day)
+            for day in call.data[ATTR_WEEKDAYS]
+        )
+        try:
+            raw = await coordinator.async_set_backwash_schedule(
+                cycle=call.data[ATTR_CYCLE],
+                weekdays_mask=weekdays_mask,
+                start=call.data[ATTR_START].strftime("%H:%M"),
+            )
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
+        except (
+            BayrolAuthenticationError,
+            BayrolConnectionError,
+            BayrolProtocolError,
+            BayrolWriteError,
+        ) as err:
+            raise HomeAssistantError(
+                "The PoolManager did not confirm the backwash schedule"
+            ) from err
+        return _backwash_schedule_response(raw)
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_GET_BACKWASH_SCHEDULE,
+        async_get_backwash_schedule,
+        schema=GET_BACKWASH_SCHEDULE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_BACKWASH_SCHEDULE,
+        async_set_backwash_schedule,
+        schema=SET_BACKWASH_SCHEDULE_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     hass.services.async_register(
         DOMAIN,
         SERVICE_SET_FILTER_SCHEDULE,

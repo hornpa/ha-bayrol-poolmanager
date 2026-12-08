@@ -20,12 +20,14 @@ PoolManagers. Ein Zugang zur BAYROL-Cloud ist nicht erforderlich.
 - optional abgesicherte Auswahl des Filterpumpenmodus
 - optionales Programmieren der sechs Zeitintervalle der
   Filterpumpen-Zeitschaltuhr
+- optionales Lesen und Programmieren der Zeitschaltuhr der automatischen
+  Rückspülung (Zyklus, Wochentage, Startzeit)
 - optionaler Start des bereits im PoolManager konfigurierten
   Rückspülprogramms
 - Diagnoseinformationen ohne gespeicherte Zugangsdaten
 
 Die Integration verändert keine Chemie-Sollwerte, Dosierparameter,
-Kalibrierwerte, Rückspüldauer oder Rückspülkonfiguration.
+Kalibrierwerte, Rückspüldauer oder das Rückspülprogramm.
 
 ## Voraussetzungen
 
@@ -131,6 +133,28 @@ data:
 Die Zeitschaltuhr wirkt nur, wenn die Betriebsart der Filterpumpe am
 PoolManager auf Zeitschaltuhr steht. Ob sich Intervalle überschneiden oder
 Lücken lassen, prüft die Integration nicht.
+
+## Zeitschaltuhr der Rückspülung
+
+Dieselbe Freigabe wie bei der Filterpumpen-Zeitschaltuhr schaltet zwei weitere
+Aktionen frei:
+
+- `bayrol_poolmanager.get_backwash_schedule` liest Zyklus, Wochentage und
+  Startzeit der automatischen Rückspülung sowie das Datum der letzten und der
+  nächsten Rückspülung. Sie ändert nichts.
+- `bayrol_poolmanager.set_backwash_schedule` setzt diese drei Werte:
+
+```yaml
+action: bayrol_poolmanager.set_backwash_schedule
+data:
+  cycle: every_2_weeks
+  weekdays: [thu]
+  start: "15:00:00"
+```
+
+`cycle` kennt `weekly`, `every_2_weeks` und `every_3_weeks`. Es werden nur
+abweichende Felder geschrieben, jedes genau einmal und mit Rücklesen. Dauer,
+Betriebsart und das Rückspülprogramm selbst bleiben unberührt.
 
 ## Rückspülung
 

@@ -33,7 +33,7 @@
           "scan_interval": "Polling interval (seconds)",
           "backwash_control_enabled": "Enable one-shot backwash start (lab beta)",
           "pump_control_enabled": "Enable filter-pump control (lab beta)",
-          "schedule_control_enabled": "Enable filter-schedule programming (lab beta)",
+          "schedule_control_enabled": "Enable timer programming for filter pump and backwash (lab beta)",
           "pump_access_code": "Filter-pump access code"
         },
         "data_description": {
@@ -41,7 +41,7 @@
           "scan_interval": "75 to 3600 seconds to respect the observed PM5 TCP cooldown.",
           "backwash_control_enabled": "Disabled by default. The button sends one start command only when the pump, flow, alarm, and backwash states are safe. The device controls duration and completion.",
           "pump_control_enabled": "Disabled by default. Enabling creates one non-optimistic mode select.",
-          "schedule_control_enabled": "Disabled by default. Enables the action that programs the six timer intervals of the filter pump. Uses the filter-pump access code.",
+          "schedule_control_enabled": "Disabled by default. Enables the actions that program the six timer intervals of the filter pump and the timer of the automatic backwash. Uses the filter-pump access code.",
           "pump_access_code": "Required when enabling pump or schedule control for the first time. Disabling both removes the stored code."
         }
       }
@@ -224,6 +224,38 @@
           "description": "Pump mode during the interval."
         }
       }
+    },
+    "get_backwash_schedule": {
+      "name": "Read backwash timer",
+      "description": "Returns cycle, weekdays and start time of the automatic backwash and the dates of the last and next backwash. Changes nothing.",
+      "fields": {
+        "config_entry_id": {
+          "name": "PoolManager",
+          "description": "Only needed when more than one PoolManager is set up."
+        }
+      }
+    },
+    "set_backwash_schedule": {
+      "name": "Set backwash timer",
+      "description": "Programs cycle, weekdays and start time of the automatic backwash. Each changed field is written once and confirmed by reading it back. Duration and backwash program stay untouched.",
+      "fields": {
+        "config_entry_id": {
+          "name": "PoolManager",
+          "description": "Only needed when more than one PoolManager is set up."
+        },
+        "cycle": {
+          "name": "Cycle",
+          "description": "How often the automatic backwash runs."
+        },
+        "weekdays": {
+          "name": "Weekdays",
+          "description": "Days on which a backwash may start. At least one."
+        },
+        "start": {
+          "name": "Start time",
+          "description": "Time of day at which the backwash starts."
+        }
+      }
     }
   },
   "selector": {
@@ -244,6 +276,13 @@
         "normal": "Normal mode",
         "eco": "Eco mode",
         "high": "Increased power"
+      }
+    },
+    "backwash_cycle": {
+      "options": {
+        "weekly": "Every week",
+        "every_2_weeks": "Every 2 weeks",
+        "every_3_weeks": "Every 3 weeks"
       }
     }
   }

@@ -44,3 +44,46 @@ set_filter_schedule:
             - normal
             - eco
             - high
+
+get_backwash_schedule:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: bayrol_poolmanager
+
+set_backwash_schedule:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: bayrol_poolmanager
+    cycle:
+      required: true
+      selector:
+        select:
+          translation_key: backwash_cycle
+          options:
+            - weekly
+            - every_2_weeks
+            - every_3_weeks
+    weekdays:
+      required: true
+      selector:
+        select:
+          multiple: true
+          translation_key: schedule_weekday
+          options:
+            - mon
+            - tue
+            - wed
+            - thu
+            - fri
+            - sat
+            - sun
+    start:
+      required: true
+      selector:
+        time:

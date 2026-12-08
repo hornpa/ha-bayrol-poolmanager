@@ -2,6 +2,16 @@
 
 Alle wichtigen Änderungen dieses Projekts werden in dieser Datei dokumentiert.
 
+## 0.8.0 – 2026-12-08
+
+### Neu
+
+- Zeitschaltuhr der automatischen Rückspülung lesen
+  (`bayrol_poolmanager.get_backwash_schedule`) und programmieren
+  (`bayrol_poolmanager.set_backwash_schedule`): Zyklus (jede Woche, alle
+  2 Wochen, alle 3 Wochen), Wochentage und Startzeit. Gleiche Freigabe und
+  gleiche Absicherung wie bei der Filterpumpen-Zeitschaltuhr.
+
 ## 0.7.2 – 2026-12-08
 
 ### Behoben

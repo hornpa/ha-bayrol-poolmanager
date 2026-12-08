@@ -16,6 +16,9 @@ from .const import (
     ALARM_XML_ITEM,
     BACKWASH_CONFIRM_ATTEMPTS,
     BACKWASH_CONFIRM_INTERVAL_SECONDS,
+    BACKWASH_FIELD_CYCLE,
+    BACKWASH_FIELD_START,
+    BACKWASH_FIELD_WEEKDAYS,
     CANISTER_XML_ITEMS,
     DEFAULT_TIMEOUT_SECONDS,
     MEASUREMENTS,
@@ -28,7 +31,14 @@ from .const import (
     SCHEDULE_SESSION_ATTEMPTS,
     SCHEDULE_SESSION_RETRY_DELAY_SECONDS,
     SCHEDULE_WUI_TIMEOUT_SECONDS,
+    WUI_BACKWASH_CYCLE_VALUES,
+    WUI_BACKWASH_LAST_KEY,
     WUI_BACKWASH_MODE_KEY,
+    WUI_BACKWASH_NEXT_KEY,
+    WUI_BACKWASH_SCHEDULE_EDITOR_COMMANDS,
+    WUI_BACKWASH_SCHEDULE_FIELDS,
+    WUI_BACKWASH_SCHEDULE_KEYS,
+    WUI_BACKWASH_TIMER_PAGE_COMMAND,
     WUI_BACKWASH_MODES,
     WUI_BACKWASH_PAGE_COMMAND,
     WUI_BACKWASH_STATUS_KEY,
@@ -62,6 +72,7 @@ from .parser import (
     parse_pump_operation,
     parse_schedule_interval,
     parse_wui_access_code_field,
+    parse_wui_page_values,
     parse_wui_sid,
 )
 
@@ -84,7 +95,13 @@ class BayrolWriteVerificationError(BayrolWriteError):
     """Raised when the local read-back does not confirm a pump mode write."""
 
 
-_WUI_ALLOWED_READ_KEYS = frozenset(WUI_READ_KEYS) | WUI_SCHEDULE_DETAIL_KEYS
+_WUI_ALLOWED_READ_KEYS = (
+    frozenset(WUI_READ_KEYS)
+    | WUI_SCHEDULE_DETAIL_KEYS
+    | WUI_BACKWASH_SCHEDULE_KEYS
+)
+_WUI_SCHEDULE_WRITE_KEYS = WUI_SCHEDULE_DETAIL_KEYS | WUI_BACKWASH_SCHEDULE_KEYS
+_BACKWASH_START_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 _SCHEDULE_TIME_RE = re.compile(
     r"^(?P<hour>[01]\d|2[0-3]):(?P<minute>[0-5]\d)(?::(?P<second>[0-5]\d))?$"
 )
@@ -533,6 +550,188 @@ class BayrolApi:
             )
         return {name: confirmed[fields[name][0]] for name in order}
 
+    async def async_get_backwash_schedule(self) -> dict[str, str]:
+        """Read the timer of the automatic backwash without changing it."""
+        if not self.schedule_control_enabled:
+            raise BayrolWriteError("Schedule control is disabled")
+        if not self.pump_access_code:
+            raise BayrolAuthenticationError(
+                "Filter-pump access code is missing"
+            )
+        async with self._wui_lock:
+            polling_timeout = self.timeout
+            self.timeout = max(polling_timeout, SCHEDULE_WUI_TIMEOUT_SECONDS)
+            try:
+                await self._async_open_schedule_session_locked()
+                return await self._async_read_backwash_schedule_locked()
+            finally:
+                self.timeout = polling_timeout
+
+    async def async_set_backwash_schedule(
+        self,
+        *,
+        cycle: str,
+        weekdays_mask: int,
+        start: str,
+    ) -> dict[str, str]:
+        """Program the backwash timer and verify every field locally.
+
+        Only fields that differ from the device are written, each exactly
+        once and confirmed by reading it back. Duration, mode and the
+        backwash program itself are never touched.
+        """
+        if not self.schedule_control_enabled:
+            raise BayrolWriteError("Schedule control is disabled")
+        if not self.pump_access_code:
+            raise BayrolAuthenticationError(
+                "Filter-pump access code is missing"
+            )
+        try:
+            cycle_raw = WUI_BACKWASH_CYCLE_VALUES[cycle]
+        except KeyError as err:
+            raise ValueError("Refusing an unknown backwash cycle") from err
+        if (
+            isinstance(weekdays_mask, bool)
+            or not isinstance(weekdays_mask, int)
+            or not 1 <= weekdays_mask <= 127
+        ):
+            raise ValueError("Refusing an invalid weekday selection")
+        start_text = str(start).strip()[:5]
+        if _BACKWASH_START_RE.match(start_text) is None or str(
+            start
+        ).strip() not in {start_text, f"{start_text}:00"}:
+            raise ValueError("Refusing an invalid backwash start time")
+        desired = {
+            BACKWASH_FIELD_WEEKDAYS: str(weekdays_mask),
+            BACKWASH_FIELD_START: start_text,
+            BACKWASH_FIELD_CYCLE: cycle_raw,
+        }
+
+        async with self._wui_lock:
+            polling_timeout = self.timeout
+            self.timeout = max(polling_timeout, SCHEDULE_WUI_TIMEOUT_SECONDS)
+            try:
+                await self._async_open_schedule_session_locked()
+                current = await self._async_read_backwash_schedule_locked()
+                for name, wanted in desired.items():
+                    if current[name] == wanted:
+                        continue
+                    value_key, editor_command = WUI_BACKWASH_SCHEDULE_FIELDS[
+                        name
+                    ]
+                    await self._async_unlock_backwash_editor_locked(
+                        editor_command
+                    )
+                    write_error: Exception | None = None
+                    self._schedule_write_armed = (value_key, wanted)
+                    try:
+                        await self._async_wui_post(
+                            {"set": {value_key: wanted}}
+                        )
+                    except (
+                        BayrolConnectionError,
+                        BayrolProtocolError,
+                    ) as err:
+                        # Never repeat the write; confirm by read-back only.
+                        write_error = err
+                    finally:
+                        self._schedule_write_armed = None
+                    await self._async_confirm_backwash_field_locked(
+                        name, wanted, write_error
+                    )
+                confirmed = await self._async_read_backwash_schedule_locked()
+            finally:
+                self.timeout = polling_timeout
+        if any(confirmed[name] != wanted for name, wanted in desired.items()):
+            raise BayrolWriteVerificationError(
+                "Backwash-schedule read-back did not match"
+            )
+        return confirmed
+
+    async def _async_unlock_backwash_editor_locked(self, command: str) -> str:
+        """Open one backwash-timer editor, entering the access code if asked."""
+        if command not in WUI_BACKWASH_SCHEDULE_EDITOR_COMMANDS:
+            raise ValueError("Refusing a WUI page outside the allowlist")
+        value_key = next(
+            key
+            for key, editor in WUI_BACKWASH_SCHEDULE_FIELDS.values()
+            if editor == command
+        )
+        page = await self._async_wui_command_page(command)
+        if value_key in page:
+            return page
+        field = parse_wui_access_code_field(page)
+        await self._async_wui_post({"set": {field: self.pump_access_code}})
+        page = await self._async_wui_command_page(command)
+        if value_key not in page:
+            raise BayrolAuthenticationError(
+                "Access code was not accepted for the backwash timer"
+            )
+        return page
+
+    async def _async_read_backwash_schedule_locked(self) -> dict[str, str]:
+        """Read the three timer fields plus the last and next backwash date.
+
+        The timer page is reloaded first: it shows the dates inline and makes
+        the device report all field values again.
+        """
+        # The enum fields are only readable once their editor was unlocked.
+        await self._async_unlock_backwash_editor_locked(
+            WUI_BACKWASH_SCHEDULE_FIELDS[BACKWASH_FIELD_CYCLE][1]
+        )
+        page = await self._async_wui_command_page(
+            WUI_BACKWASH_TIMER_PAGE_COMMAND
+        )
+        shown = parse_wui_page_values(page)
+        keys = [key for key, _editor in WUI_BACKWASH_SCHEDULE_FIELDS.values()]
+        response = await self._async_wui_post({"get": keys})
+        data = response.get("data")
+        if not isinstance(data, dict) or not all(key in data for key in keys):
+            raise BayrolProtocolError(
+                "WUI did not return all backwash-timer fields"
+            )
+        result = {
+            name: str(data[key])
+            for name, (key, _editor) in WUI_BACKWASH_SCHEDULE_FIELDS.items()
+        }
+        result[BACKWASH_FIELD_START] = result[BACKWASH_FIELD_START][:5]
+        result["last_backwash"] = shown.get(WUI_BACKWASH_LAST_KEY, "")
+        result["next_backwash"] = shown.get(WUI_BACKWASH_NEXT_KEY, "")
+        return result
+
+    async def _async_confirm_backwash_field_locked(
+        self, name: str, wanted: str, write_error: Exception | None
+    ) -> None:
+        """Confirm one backwash-timer field by reading, never by rewriting."""
+        readback_error: Exception | None = None
+        readback: dict[str, str] | None = None
+        for attempt in range(SCHEDULE_READBACK_ATTEMPTS):
+            if attempt:
+                await asyncio.sleep(WUI_TRANSPORT_RETRY_DELAY_SECONDS)
+            try:
+                readback = await self._async_read_backwash_schedule_locked()
+            except (
+                BayrolAuthenticationError,
+                BayrolConnectionError,
+                BayrolProtocolError,
+            ) as err:
+                readback_error = err
+                continue
+            if readback[name] == wanted:
+                return
+        if readback is None:
+            raise BayrolWriteVerificationError(
+                "Backwash-schedule read-back failed"
+            ) from readback_error
+        if write_error is not None:
+            raise BayrolWriteError(
+                "Backwash-schedule write response was lost and read-back "
+                "did not confirm the requested value"
+            ) from write_error
+        raise BayrolWriteVerificationError(
+            "Backwash-schedule read-back did not match"
+        )
+
     async def _async_open_schedule_session_locked(self) -> None:
         """Reach an authenticated session with pump-page access.
 
@@ -796,7 +995,11 @@ class BayrolApi:
             WUI_BACKWASH_PAGE_COMMAND,
         } and not (
             self.schedule_control_enabled
-            and command in WUI_SCHEDULE_EDITOR_COMMANDS
+            and (
+                command in WUI_SCHEDULE_EDITOR_COMMANDS
+                or command in WUI_BACKWASH_SCHEDULE_EDITOR_COMMANDS
+                or command == WUI_BACKWASH_TIMER_PAGE_COMMAND
+            )
         ):
             raise ValueError("Refusing a WUI page outside the allowlist")
         if self._wui_sid is None:
@@ -889,7 +1092,7 @@ class BayrolApi:
                 and self._pump_access_granted
                 and self._schedule_write_armed is not None
                 and next(iter(values.items())) == self._schedule_write_armed
-                and self._schedule_write_armed[0] in WUI_SCHEDULE_DETAIL_KEYS
+                and self._schedule_write_armed[0] in _WUI_SCHEDULE_WRITE_KEYS
             )
             if not (
                 is_auth

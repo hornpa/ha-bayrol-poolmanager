@@ -863,6 +863,181 @@ class ScheduleWriteContractTest(unittest.IsolatedAsyncioTestCase):
         api._async_wui_post.assert_awaited_once()
 
 
+class BackwashScheduleContractTest(unittest.IsolatedAsyncioTestCase):
+    CYCLE_KEY = const.WUI_BACKWASH_SCHEDULE_FIELDS["cycle"][0]
+    WEEKDAYS_KEY = const.WUI_BACKWASH_SCHEDULE_FIELDS["weekdays"][0]
+    START_KEY = const.WUI_BACKWASH_SCHEDULE_FIELDS["start"][0]
+
+    def _api(self) -> object:
+        return api_module.BayrolApi(
+            object(),
+            "pool.local",
+            502,
+            1,
+            username="local-user",
+            password="local-password",
+            schedule_control_enabled=True,
+            pump_access_code="test-code",
+        )
+
+    def _device(self, api: object, state: dict[str, str]) -> list[dict]:
+        writes: list[dict] = []
+
+        async def read():
+            return dict(state)
+
+        async def post(payload):
+            writes.append(payload)
+            names = {
+                key: name
+                for name, (key, _e) in const.WUI_BACKWASH_SCHEDULE_FIELDS.items()
+            }
+            for key, value in payload["set"].items():
+                state[names[key]] = value
+            return {"status": {"code": 0}}
+
+        api._async_open_schedule_session_locked = AsyncMock()
+        api._async_read_backwash_schedule_locked = AsyncMock(side_effect=read)
+        api._async_unlock_backwash_editor_locked = AsyncMock(return_value="")
+        api._async_wui_post = AsyncMock(side_effect=post)
+        return writes
+
+    def test_field_table_matches_the_device(self) -> None:
+        self.assertEqual(
+            const.WUI_BACKWASH_SCHEDULE_FIELDS,
+            {
+                "cycle": ("35.5695.value", "26.5695.0"),
+                "weekdays": ("36.5694.value", "26.5694.0"),
+                "start": ("40.8653.value", "27.8653.0"),
+            },
+        )
+        self.assertEqual(
+            const.WUI_BACKWASH_CYCLE_VALUES,
+            {"weekly": "1", "every_2_weeks": "2", "every_3_weeks": "4"},
+        )
+
+    def test_reads_inline_page_values(self) -> None:
+        parser = sys.modules[f"{PACKAGE}.parser"]
+        page = (
+            '<span id="41.10007.value">03.12.2026</span>'
+            "<span id='41.10005.value'> 10.12.2026 </span>"
+        )
+        self.assertEqual(
+            parser.parse_wui_page_values(page),
+            {"41.10007.value": "03.12.2026", "41.10005.value": "10.12.2026"},
+        )
+
+    async def test_requires_opt_in_for_read_and_write(self) -> None:
+        api = api_module.BayrolApi(
+            object(), "pool.local", 502, 1, pump_access_code="test-code"
+        )
+        with self.assertRaises(api_module.BayrolWriteError):
+            await api.async_get_backwash_schedule()
+        with self.assertRaises(api_module.BayrolWriteError):
+            await api.async_set_backwash_schedule(
+                cycle="weekly", weekdays_mask=8, start="15:00"
+            )
+
+    async def test_rejects_invalid_requests_before_network_access(
+        self,
+    ) -> None:
+        valid = {"cycle": "every_2_weeks", "weekdays_mask": 8, "start": "15:00"}
+        for override in (
+            {"cycle": "daily"},
+            {"weekdays_mask": 0},
+            {"weekdays_mask": 128},
+            {"weekdays_mask": True},
+            {"start": "24:00"},
+            {"start": "15:00:30"},
+            {"start": "3pm"},
+        ):
+            with self.subTest(override=override):
+                api = self._api()
+                api._async_open_schedule_session_locked = AsyncMock()
+                api._async_wui_post = AsyncMock()
+                with self.assertRaises(ValueError):
+                    await api.async_set_backwash_schedule(
+                        **{**valid, **override}
+                    )
+                api._async_open_schedule_session_locked.assert_not_awaited()
+                api._async_wui_post.assert_not_awaited()
+
+    async def test_writes_only_changed_fields_once(self) -> None:
+        api = self._api()
+        state = {"cycle": "1", "weekdays": "8", "start": "15:00"}
+        writes = self._device(api, state)
+
+        confirmed = await api.async_set_backwash_schedule(
+            cycle="every_2_weeks", weekdays_mask=8, start="15:00:00"
+        )
+
+        self.assertEqual(writes, [{"set": {self.CYCLE_KEY: "2"}}])
+        api._async_unlock_backwash_editor_locked.assert_awaited_once_with(
+            "26.5695.0"
+        )
+        self.assertEqual(confirmed["cycle"], "2")
+        self.assertIsNone(api._schedule_write_armed)
+
+    async def test_unchanged_timer_writes_nothing(self) -> None:
+        api = self._api()
+        writes = self._device(
+            api, {"cycle": "2", "weekdays": "8", "start": "15:00"}
+        )
+        await api.async_set_backwash_schedule(
+            cycle="every_2_weeks", weekdays_mask=8, start="15:00"
+        )
+        self.assertEqual(writes, [])
+
+    async def test_stops_without_retry_when_readback_mismatches(
+        self,
+    ) -> None:
+        api = self._api()
+        state = {"cycle": "1", "weekdays": "8", "start": "15:00"}
+        self._device(api, state)
+        # The device acknowledges but does not apply the value.
+        api._async_wui_post = AsyncMock(return_value={"status": {"code": 0}})
+        original_sleep = api_module.asyncio.sleep
+        api_module.asyncio.sleep = AsyncMock()
+        try:
+            with self.assertRaises(
+                api_module.BayrolWriteVerificationError
+            ):
+                await api.async_set_backwash_schedule(
+                    cycle="every_2_weeks", weekdays_mask=1, start="09:00"
+                )
+        finally:
+            api_module.asyncio.sleep = original_sleep
+        api._async_wui_post.assert_awaited_once_with(
+            {"set": {self.WEEKDAYS_KEY: "1"}}
+        )
+
+    async def test_backwash_set_is_refused_unless_armed(self) -> None:
+        api = self._api()
+        api._wui_sid = "test-session"
+        api._pump_access_granted = True
+        with self.assertRaisesRegex(ValueError, "allowlist"):
+            await api._async_wui_post({"set": {self.CYCLE_KEY: "2"}})
+        with self.assertRaisesRegex(ValueError, "allowlist"):
+            await api._async_wui_post({"set": {"60.5836.value": "2"}})
+
+    async def test_editor_enters_code_only_when_asked(self) -> None:
+        api = self._api()
+        api._wui_sid = "test-session"
+        api._async_wui_command_page = AsyncMock(
+            side_effect=[
+                '<span id="42.8026.code"></span> 42.8026.code',
+                "wui.write(1,'35.5695.value', l_value)",
+            ]
+        )
+        api._async_wui_post = AsyncMock(return_value={"status": {"code": 0}})
+        await api._async_unlock_backwash_editor_locked("26.5695.0")
+        api._async_wui_post.assert_awaited_once_with(
+            {"set": {"42.8026.code": "test-code"}}
+        )
+        with self.assertRaisesRegex(ValueError, "allowlist"):
+            await api._async_unlock_backwash_editor_locked("26.5836.0")
+
+
 class BackwashStartWriteContractTest(unittest.IsolatedAsyncioTestCase):
     def _control_api(self) -> object:
         api = api_module.BayrolApi(

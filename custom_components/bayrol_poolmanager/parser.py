@@ -246,3 +246,19 @@ def parse_schedule_interval(
         ),
         "raw": raw,
     }
+
+
+_WUI_SPAN_VALUE_RE = re.compile(
+    r'''<span\s+id=["']([0-9.]+\.value)["']\s*>([^<]*)</span>'''
+)
+
+
+def parse_wui_page_values(html_body: bytes | str) -> dict[str, str]:
+    """Return the values a WUI page shows inline, keyed by their value key."""
+    if isinstance(html_body, bytes):
+        text = html_body.decode("utf-8", "replace")
+    else:
+        text = html_body
+    return {
+        key: value.strip() for key, value in _WUI_SPAN_VALUE_RE.findall(text)
+    }
