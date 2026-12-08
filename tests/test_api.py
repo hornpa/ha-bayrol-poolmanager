@@ -552,6 +552,71 @@ class ScheduleWriteContractTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(writes[0], {"set": {self.WEEKDAYS_KEY: "0"}})
         self.assertEqual(len(writes), 4)
 
+    async def test_active_interval_is_switched_off_while_reprogrammed(
+        self,
+    ) -> None:
+        api = self._schedule_api()
+        state = {
+            self.OPERATION_KEY: "4",
+            self.WEEKDAYS_KEY: "127",
+            self.START_KEY: "02:00:00",
+            self.END_KEY: "23:00:00",
+        }
+        writes = self._device(api, state)
+
+        await api.async_set_schedule_interval(
+            2,
+            weekdays_mask=127,
+            start="00:00",
+            end="23:00",
+            operation="eco",
+        )
+
+        self.assertEqual(
+            writes,
+            [
+                {"set": {self.WEEKDAYS_KEY: "0"}},
+                {"set": {self.START_KEY: "00:00:00"}},
+                {"set": {self.WEEKDAYS_KEY: "127"}},
+            ],
+        )
+
+    async def test_only_weekdays_change_needs_one_write(self) -> None:
+        api = self._schedule_api()
+        state = {
+            self.OPERATION_KEY: "4",
+            self.WEEKDAYS_KEY: "127",
+            self.START_KEY: "02:00:00",
+            self.END_KEY: "23:00:00",
+        }
+        writes = self._device(api, state)
+
+        await api.async_set_schedule_interval(
+            2,
+            weekdays_mask=31,
+            start="02:00",
+            end="23:00",
+            operation="eco",
+        )
+
+        self.assertEqual(writes, [{"set": {self.WEEKDAYS_KEY: "31"}}])
+
+    async def test_access_is_renewed_before_every_field(self) -> None:
+        api = self._schedule_api()
+        writes = self._device(api, self._off_state())
+
+        await api.async_set_schedule_interval(
+            2,
+            weekdays_mask=127,
+            start="10:00",
+            end="14:00",
+            operation="normal",
+        )
+
+        self.assertEqual(
+            api._async_ensure_pump_access_locked.await_count, len(writes)
+        )
+
     async def test_unchanged_interval_writes_nothing(self) -> None:
         api = self._schedule_api()
         writes = self._device(api, self._off_state())
@@ -609,7 +674,6 @@ class ScheduleWriteContractTest(unittest.IsolatedAsyncioTestCase):
         api = self._schedule_api()
         state = self._off_state()
         state[self.END_KEY] = "14:00:00"
-        state[self.WEEKDAYS_KEY] = "127"
 
         async def get_locked(keys):
             return {key: state[key] for key in keys}
@@ -625,7 +689,7 @@ class ScheduleWriteContractTest(unittest.IsolatedAsyncioTestCase):
 
         confirmed = await api.async_set_schedule_interval(
             2,
-            weekdays_mask=127,
+            weekdays_mask=0,
             start="10:00",
             end="14:00",
             operation="normal",

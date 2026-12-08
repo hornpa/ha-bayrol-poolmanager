@@ -436,26 +436,40 @@ class BayrolApi:
             SCHEDULE_FIELD_END: normalize_schedule_time(end),
             SCHEDULE_FIELD_WEEKDAYS: str(weekdays_mask),
         }
-        # Switching an interval off happens first, switching it on last, so
-        # a half-written interval is never active.
-        order = [
+        order = (
             SCHEDULE_FIELD_OPERATION,
             SCHEDULE_FIELD_START,
             SCHEDULE_FIELD_END,
             SCHEDULE_FIELD_WEEKDAYS,
-        ]
-        if weekdays_mask == 0:
-            order.insert(0, order.pop())
+        )
         keys = tuple(fields[name][0] for name in order)
+        weekdays_key = fields[SCHEDULE_FIELD_WEEKDAYS][0]
 
         async with self._wui_lock:
             current = await self._async_wui_get_locked(keys)
-            await self._async_ensure_pump_access_locked()
-            for name in order:
+            # An interval is only reprogrammed while it is switched off: the
+            # weekdays are cleared first and the requested days written
+            # last, so a half-written interval is never active.
+            steps: list[tuple[str, str]] = []
+            detail_changes = [
+                name
+                for name in order[:3]
+                if current[fields[name][0]] != desired[name]
+            ]
+            assumed_weekdays = current[weekdays_key]
+            if detail_changes and assumed_weekdays != "0":
+                steps.append((SCHEDULE_FIELD_WEEKDAYS, "0"))
+                assumed_weekdays = "0"
+            steps.extend((name, desired[name]) for name in detail_changes)
+            if assumed_weekdays != desired[SCHEDULE_FIELD_WEEKDAYS]:
+                steps.append(
+                    (SCHEDULE_FIELD_WEEKDAYS, desired[SCHEDULE_FIELD_WEEKDAYS])
+                )
+            for name, wanted in steps:
                 value_key, editor_command = fields[name]
-                wanted = desired[name]
-                if current[value_key] == wanted:
-                    continue
+                # A read-back may have renewed the session, which drops the
+                # pump-page access; this is a no-op while it is still held.
+                await self._async_ensure_pump_access_locked()
                 # Mirror the local web interface: open the editor page of
                 # the field first, then send its single value.
                 await self._async_wui_command_page(editor_command)

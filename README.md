@@ -122,8 +122,11 @@ data:
 - Es werden nur Felder geschrieben, die vom Gerätestand abweichen. Jedes Feld
   wird genau einmal gesendet und danach am PoolManager zurückgelesen. Stimmt
   ein Wert nicht, bricht die Aktion ohne Wiederholung mit einem Fehler ab.
-- Beim Einschalten werden die Wochentage zuletzt geschrieben, beim
-  Ausschalten zuerst. Ein halb geschriebenes Intervall ist dadurch nie aktiv.
+- Ein Intervall wird nur im ausgeschalteten Zustand umprogrammiert: Ändern
+  sich Zeiten oder Betriebsart, werden zuerst die Wochentage gelöscht und
+  zuletzt die gewünschten Tage gesetzt. Ein halb geschriebenes Intervall ist
+  dadurch nie aktiv; ein gerade laufendes Intervall ist währenddessen kurz
+  aus.
 
 Die Zeitschaltuhr wirkt nur, wenn die Betriebsart der Filterpumpe am
 PoolManager auf Zeitschaltuhr steht. Ob sich Intervalle überschneiden oder

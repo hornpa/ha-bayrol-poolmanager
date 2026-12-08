@@ -27,6 +27,7 @@ from .api import (
     BayrolConnectionError,
     BayrolWriteError,
 )
+from .parser import BayrolProtocolError
 from .const import (
     CONF_BACKWASH_CONTROL_ENABLED,
     CONF_PUMP_ACCESS_CODE,
@@ -118,6 +119,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         except (
             BayrolAuthenticationError,
             BayrolConnectionError,
+            BayrolProtocolError,
             BayrolWriteError,
         ) as err:
             raise HomeAssistantError(
