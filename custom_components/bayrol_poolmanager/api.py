@@ -7,6 +7,7 @@ import re
 from contextlib import suppress
 import logging
 import struct
+import time
 from datetime import UTC, datetime
 
 from aiohttp import ClientError, ClientSession
@@ -44,6 +45,7 @@ from .const import (
     WUI_SCHEDULE_EDITOR_COMMANDS,
     WUI_SCHEDULE_FIELDS,
     WUI_SCHEDULE_OPERATION_VALUES,
+    WUI_SESSION_MAX_AGE_SECONDS,
     WUI_SCHEDULE_KEYS,
     WUI_TRANSPORT_RETRY_DELAY_SECONDS,
     XML_PATH,
@@ -137,6 +139,11 @@ class BayrolApi:
         self._backwash_command_pending = False
         # Exactly one (key, value) pair that the next schedule write may send.
         self._schedule_write_armed: tuple[str, str] | None = None
+        # Last values reported in the current WUI session (see
+        # _async_wui_get_locked) and when that session was first used.
+        self._wui_cache: dict[str, str] = {}
+        self._wui_cache_sid: str | None = None
+        self._wui_cache_since = 0.0
 
     @property
     def configuration_url(self) -> str:
@@ -306,8 +313,22 @@ class BayrolApi:
         last_connection_error: BayrolConnectionError | None = None
         for attempt in range(2):
             try:
+                if (
+                    self._wui_sid is not None
+                    and self._wui_cache_sid == self._wui_sid
+                    and time.monotonic() - self._wui_cache_since
+                    > WUI_SESSION_MAX_AGE_SECONDS
+                ):
+                    # The device answers an expired session like an idle
+                    # one, so a session is renewed after a bounded time.
+                    self._wui_sid = None
+                    self._pump_access_granted = False
                 if self._wui_sid is None:
                     await self._async_wui_login()
+                if self._wui_cache_sid != self._wui_sid:
+                    self._wui_cache = {}
+                    self._wui_cache_sid = self._wui_sid
+                    self._wui_cache_since = time.monotonic()
                 response = await self._async_wui_post({"get": list(keys)})
             except BayrolConnectionError as err:
                 last_connection_error = err
@@ -320,8 +341,15 @@ class BayrolApi:
                     continue
                 raise
             data = response.get("data")
-            if isinstance(data, dict) and all(key in data for key in keys):
-                return {key: str(data[key]) for key in keys}
+            if isinstance(data, dict):
+                # Within one session the device reports a value once and
+                # afterwards only when it changes. Missing keys therefore
+                # mean "unchanged", and the last reported value stands.
+                self._wui_cache.update(
+                    {key: str(value) for key, value in data.items()}
+                )
+            if all(key in self._wui_cache for key in keys):
+                return {key: self._wui_cache[key] for key in keys}
             self._wui_sid = None
             self._pump_access_granted = False
             if attempt == 0:
@@ -780,11 +808,12 @@ class BayrolApi:
                     params={"sid": self._wui_sid, "cmd": command},
                 ) as response:
                     response.raise_for_status()
-                    return await response.text()
+                    page = await response.text()
         except (ClientError, OSError, asyncio.TimeoutError) as err:
             raise BayrolConnectionError(
                 "Cannot open the allowlisted local control page"
             ) from err
+        return page
 
     async def _async_wui_login(self) -> None:
         """Create a WUI session and authenticate the configured user."""

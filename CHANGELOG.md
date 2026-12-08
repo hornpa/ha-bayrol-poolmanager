@@ -2,6 +2,17 @@
 
 Alle wichtigen Änderungen dieses Projekts werden in dieser Datei dokumentiert.
 
+## 0.7.2 – 2026-12-08
+
+### Behoben
+
+- Die Integration meldete sich bei jedem Abruf neu an der lokalen
+  Weboberfläche an, weil sie unveränderte (und deshalb nicht erneut
+  gemeldete) Werte für eine abgelaufene Sitzung hielt. Das belastete den
+  eingebauten Webserver und verdrängte andere Sitzungen, auch die des
+  Browsers. Eine Sitzung wird jetzt wiederverwendet und nach 15 Minuten
+  erneuert.
+
 ## 0.7.1 – 2026-12-08
 
 ### Behoben

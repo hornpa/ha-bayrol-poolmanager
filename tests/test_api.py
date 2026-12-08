@@ -127,6 +127,78 @@ class ApiReadOnlyContractTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(api._async_wui_post.await_count, 2)
         api._async_wui_login.assert_awaited_once()
 
+    async def test_unchanged_values_are_served_without_a_new_login(
+        self,
+    ) -> None:
+        api = api_module.BayrolApi(object(), "pool.local", 502, 1)
+        api._wui_sid = "one-session"
+        api._async_wui_login = AsyncMock()
+        # The device reports a value once and then only when it changes.
+        api._async_wui_post = AsyncMock(
+            side_effect=[
+                {"data": {const.WUI_PUMP_MODE_KEY: "8"}},
+                {"data": {}},
+                {"data": {const.WUI_PUMP_MODE_KEY: "2"}},
+                {},
+            ]
+        )
+
+        seen = [
+            (await api._async_wui_get_locked((const.WUI_PUMP_MODE_KEY,)))[
+                const.WUI_PUMP_MODE_KEY
+            ]
+            for _ in range(4)
+        ]
+
+        self.assertEqual(seen, ["8", "8", "2", "2"])
+        api._async_wui_login.assert_not_awaited()
+        self.assertEqual(api._wui_sid, "one-session")
+
+    async def test_new_session_never_reuses_old_values(self) -> None:
+        api = api_module.BayrolApi(object(), "pool.local", 502, 1)
+        api._wui_sid = "first-session"
+        api._async_wui_post = AsyncMock(
+            side_effect=[
+                {"data": {const.WUI_PUMP_MODE_KEY: "8"}},
+                {"data": {}},
+                {"data": {const.WUI_PUMP_MODE_KEY: "16"}},
+            ]
+        )
+
+        async def fake_login() -> None:
+            api._wui_sid = "second-session"
+
+        api._async_wui_login = AsyncMock(side_effect=fake_login)
+        await api._async_wui_get_locked((const.WUI_PUMP_MODE_KEY,))
+        api._wui_sid = None  # e.g. dropped by a failed request elsewhere
+
+        # The fresh session answers with nothing first: that must not be
+        # filled from the previous session but lead to one more login.
+        values = await api._async_wui_get_locked((const.WUI_PUMP_MODE_KEY,))
+
+        self.assertEqual(values[const.WUI_PUMP_MODE_KEY], "16")
+        self.assertEqual(api._async_wui_login.await_count, 2)
+
+    async def test_session_is_renewed_after_bounded_age(self) -> None:
+        api = api_module.BayrolApi(object(), "pool.local", 502, 1)
+        api._wui_sid = "old-session"
+        api._async_wui_post = AsyncMock(
+            return_value={"data": {const.WUI_PUMP_MODE_KEY: "8"}}
+        )
+
+        async def fake_login() -> None:
+            api._wui_sid = "new-session"
+
+        api._async_wui_login = AsyncMock(side_effect=fake_login)
+        await api._async_wui_get_locked((const.WUI_PUMP_MODE_KEY,))
+        api._async_wui_login.assert_not_awaited()
+
+        api._wui_cache_since -= const.WUI_SESSION_MAX_AGE_SECONDS + 1
+        await api._async_wui_get_locked((const.WUI_PUMP_MODE_KEY,))
+
+        api._async_wui_login.assert_awaited_once()
+        self.assertEqual(api._wui_sid, "new-session")
+
     async def test_redox_option_removes_redox_modbus_reads(self) -> None:
         api = api_module.BayrolApi(
             object(), "pool.local", 502, 1, redox_enabled=False

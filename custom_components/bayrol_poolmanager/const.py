@@ -51,6 +51,8 @@ BACKWASH_CONFIRM_ATTEMPTS: Final = 16
 BACKWASH_CONFIRM_INTERVAL_SECONDS: Final = 10.0
 WUI_TRANSPORT_RETRY_DELAY_SECONDS: Final = 1.5
 PUMP_READBACK_ATTEMPTS: Final = 3
+# A WUI session is reused across polls and renewed after this time.
+WUI_SESSION_MAX_AGE_SECONDS: Final = 900.0
 WUI_SCHEDULE_KEYS: Final = tuple(
     f"1.{address}.value" for address in range(1257, 1263)
 )
